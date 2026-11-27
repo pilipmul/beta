@@ -736,6 +736,48 @@ function jumpToPage() {
   fetchTableData();
 }
 
+function setSelectValueCaseInsensitive(selectEl, val) {
+  if (!selectEl) return;
+  if (!val) {
+    selectEl.value = '';
+    return;
+  }
+  const target = String(val).trim().toLowerCase();
+  const matchedOption = Array.from(selectEl.options).find(
+    opt => opt.value.toLowerCase() === target
+  );
+  if (matchedOption) {
+    selectEl.value = matchedOption.value;
+  } else {
+    const tempOpt = document.createElement('option');
+    tempOpt.value = val;
+    tempOpt.textContent = val;
+    tempOpt.dataset.temp = 'true';
+    selectEl.appendChild(tempOpt);
+    selectEl.value = val;
+  }
+}
+
+function configureSiteDropdownByBo() {
+  const siteSelect = document.getElementById('inputSite');
+  if (!siteSelect) return;
+
+  siteSelect.querySelectorAll('option[data-temp="true"]').forEach(opt => opt.remove());
+
+  const allowedSites = ['PBC', 'PBM'].filter(s => isSiteAllowed(s));
+
+  Array.from(siteSelect.options).forEach(opt => {
+    if (!opt.value) return;
+    const allowed = isSiteAllowed(opt.value);
+    opt.disabled = !allowed;
+    opt.hidden = !allowed;
+  });
+
+  if (allowedSites.length === 1) {
+    siteSelect.value = allowedSites[0];
+  }
+}
+
 function openModal(mode, data = null) {
   if (!canWriteAssets()) {
     alert('Akses Anda hanya Read (R). Anda tidak memiliki izin menambah atau mengubah data asset.');
@@ -747,12 +789,19 @@ function openModal(mode, data = null) {
   const title = document.getElementById('modalTitle');
   const btnDelete = document.getElementById('btnDeleteInModal');
 
+  const kondisiSelect = document.getElementById('inputKondisi');
+  if (kondisiSelect) {
+    kondisiSelect.querySelectorAll('option[data-temp="true"]').forEach(opt => opt.remove());
+  }
+
   form.reset();
   removeSelectedFile();
   document.getElementById('editNo').value = '';
   document.getElementById('inputId').value = '';
   const uploadStatus = document.getElementById('uploadStatusText');
   if (uploadStatus) uploadStatus.innerText = '';
+
+  configureSiteDropdownByBo();
 
   if (mode === 'add') {
     title.innerText = 'Tambah Asset Baru';
@@ -764,10 +813,10 @@ function openModal(mode, data = null) {
     document.getElementById('editNo').value = data.no;
     document.getElementById('inputId').value = data.id || '';
     document.getElementById('inputAset').value = data.aset || '';
-    document.getElementById('inputSite').value = data.site || '';
+    setSelectValueCaseInsensitive(document.getElementById('inputSite'), data.site);
     document.getElementById('inputLokasi').value = data.lokasi || '';
     document.getElementById('inputPic').value = data.pic || '';
-    document.getElementById('inputKondisi').value = data.kondisi || '';
+    setSelectValueCaseInsensitive(document.getElementById('inputKondisi'), data.kondisi);
     document.getElementById('inputLink').value = data.link || '';
     document.getElementById('inputNote').value = data.note || '';
 
