@@ -303,62 +303,79 @@
         
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1">Lokasi / Zone</label>
-            <input type="text" id="inputLocation" required placeholder="misal: Lobby Lt. 1" 
+            <input type="text" id="inputLocation" required placeholder="Lokasi / Zone" aria-label="Lokasi / Zone"
                    class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-3 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition" />
           </div>
           <div>
-            <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1">Kategori</label>
-            <select id="inputCategory" required 
+            <select id="inputCategory" required aria-label="Kategori"
                     class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-3 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition">
-              <option value="">-- Pilih Kategori --</option>
+              <option value="">Kategori</option>
             </select>
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <!-- 3 FILL-BOXES IN ONE LINE: PRIORITAS, STATUS, PIC -->
+        <div class="grid grid-cols-3 gap-2 sm:gap-3">
           <div>
-            <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1">Prioritas</label>
-            <select id="inputPriority" required 
-                    class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-3 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition">
+            <select id="inputPriority" required aria-label="Prioritas"
+                    class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-2.5 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition">
+              <option value="" disabled selected>Prioritas</option>
               <option value="Low">Low / Rutin</option>
               <option value="Medium">Medium</option>
               <option value="High">High / Kritis</option>
             </select>
           </div>
           <div>
-            <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1">Status</label>
-            <select id="inputStatus" required 
-                    class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-3 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition">
+            <select id="inputStatus" required aria-label="Status"
+                    class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-2.5 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition">
+              <option value="" disabled selected>Status</option>
               <option value="Open">Open</option>
               <option value="In Progress">In Progress</option>
               <option value="Resolved">Resolved</option>
             </select>
           </div>
+          <div class="relative" id="picDropdownWrapper">
+            <button type="button" id="picDropdownBtn" onclick="togglePicDropdown(event)" aria-label="PIC"
+                    class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] hover:bg-[#e8eaed] dark:hover:bg-[#353535] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-2.5 py-2.5 text-left text-[#202124] dark:text-[#e8eaed] focus:outline-none transition flex items-center justify-between gap-1">
+              <span id="picDropdownLabel" class="truncate text-[#5f6368] dark:text-[#9aa0a6]">PIC</span>
+              <svg class="w-3.5 h-3.5 shrink-0 text-[#5f6368]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+              </svg>
+            </button>
+            <div id="picDropdownMenu" class="hidden absolute right-0 top-full mt-1 w-44 bg-white dark:bg-[#252525] border border-[#dadce0] dark:border-[#3c4043] rounded-xl shadow-xl p-2 z-50 space-y-1.5">
+              <label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] cursor-pointer text-[#202124] dark:text-[#e8eaed]">
+                <input type="checkbox" name="picDivision" value="cleaning" onchange="updatePicLabel()" />
+                <span>Cleaning</span>
+              </label>
+              <label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] cursor-pointer text-[#202124] dark:text-[#e8eaed]">
+                <input type="checkbox" name="picDivision" value="engineering" onchange="updatePicLabel()" />
+                <span>Engineering</span>
+              </label>
+              <label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] cursor-pointer text-[#202124] dark:text-[#e8eaed]">
+                <input type="checkbox" name="picDivision" value="security" onchange="updatePicLabel()" />
+                <span>Security</span>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div>
-          <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1">Subjek / Ringkasan</label>
-          <input type="text" id="inputSubject" required placeholder="Ringkasan singkat masalah" 
+          <input type="text" id="inputSubject" required placeholder="Subjek / Ringkasan" aria-label="Subjek / Ringkasan"
                  class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-3 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition" />
         </div>
 
         <div>
-          <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1">Detail / Penjelasan</label>
-          <textarea id="inputDetails" rows="3" required placeholder="Penjelasan lengkap mengenai kejadian..." 
+          <textarea id="inputDetails" rows="3" required placeholder="Detail / Penjelasan" aria-label="Detail / Penjelasan"
                     class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-3 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition"></textarea>
         </div>
 
         <div>
-          <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1">Tindakan yang Diambil</label>
-          <input type="text" id="inputActionTaken" placeholder="Tindakan perbaikan atau mitigasi (Opsional)" 
+          <input type="text" id="inputActionTaken" placeholder="Tindakan yang Diambil" aria-label="Tindakan yang Diambil"
                  class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] focus:bg-white dark:focus:bg-[#252525] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] rounded-xl px-3 py-2.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none transition" />
         </div>
 
         <!-- LAMPIRAN / DOKUMENTASI -->
         <div>
-          <label class="block font-medium text-[#5f6368] dark:text-[#9aa0a6] mb-1.5">Lampiran Foto Bukti</label>
-          
           <div id="docAttachmentControls">
             <div class="flex border-b border-[#dadce0] dark:border-[#3c4043] mb-2 text-[11px] font-medium">
               <button type="button" id="tabUpload" onclick="switchDocMode('upload')" class="px-3 py-2 border-b-2 border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8] font-bold">
@@ -375,7 +392,7 @@
             <div id="docSectionUpload" class="space-y-2">
               <div id="dropzonePhoto" class="border-2 border-dashed border-[#dadce0] dark:border-[#3c4043] hover:border-[#1a73e8] rounded-xl p-4 text-center cursor-pointer transition bg-[#f8f9fa] dark:bg-[#252525]">
                 <p class="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
-                  Ketuk untuk memilih foto atau <span class="text-[#1a73e8] font-semibold underline">pilih file</span>
+                  Lampiran Foto Bukti
                 </p>
                 <input type="file" id="fileInputPhoto" accept="image/*" class="hidden" onchange="handleFileSelected(this.files)" />
               </div>
@@ -398,7 +415,7 @@
 
             <div id="docSectionUrl" class="hidden space-y-2">
               <div class="flex gap-2">
-                <input type="url" id="inputUrlLink" placeholder="https://..." class="flex-1 bg-[#f1f3f4] dark:bg-[#2d2d2d] border border-transparent rounded-xl px-3 py-2.5 text-xs outline-none focus:border-[#1a73e8]" />
+                <input type="url" id="inputUrlLink" placeholder="Lampiran Foto Bukti (URL)" class="flex-1 bg-[#f1f3f4] dark:bg-[#2d2d2d] border border-transparent rounded-xl px-3 py-2.5 text-xs outline-none focus:border-[#1a73e8]" />
                 <button type="button" onclick="applyUrlLink()" class="px-3 py-2.5 bg-[#1a73e8] text-white rounded-xl text-xs font-medium">Tempel</button>
               </div>
             </div>

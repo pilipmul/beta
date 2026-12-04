@@ -118,6 +118,57 @@ function hasFullDivisionAccess() {
   return pos.includes('officer');
 }
 
+// Helper: cek apakah baris dimiliki oleh divisi aktif ATAU ditugaskan via PIC JSONB
+function isRowVisibleForDivision(row, division) {
+  if (!row || !division) return false;
+  const targetDiv = division.toLowerCase();
+  const owner = (row.division_owner || '').toLowerCase();
+  const pics = Array.isArray(row.pic) ? row.pic.map(p => String(p).toLowerCase()) : [];
+  return owner === targetDiv || pics.includes(targetDiv);
+}
+
+// Helper: filter Supabase untuk division_owner ATAU pic (jsonb array contains)
+function applyDivisionOrPicFilter(query, division) {
+  const divLower = division.toLowerCase();
+  return query.or(`division_owner.eq.${divLower},pic.cs.${JSON.stringify([divLower])}`);
+}
+
+// PIC Multi-Select Dropdown Helpers
+function togglePicDropdown(e) {
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('picDropdownMenu');
+  if (menu) menu.classList.toggle('hidden');
+}
+
+function getSelectedPics() {
+  return Array.from(document.querySelectorAll('input[name="picDivision"]:checked'))
+    .map(cb => cb.value.toLowerCase());
+}
+
+function setSelectedPics(picArray) {
+  const normalized = Array.isArray(picArray) ? picArray.map(p => String(p).toLowerCase()) : [];
+  document.querySelectorAll('input[name="picDivision"]').forEach(cb => {
+    cb.checked = normalized.includes(cb.value.toLowerCase());
+  });
+  updatePicLabel();
+}
+
+function updatePicLabel() {
+  const selected = getSelectedPics();
+  const labelEl = document.getElementById('picDropdownLabel');
+  if (!labelEl) return;
+
+  if (selected.length === 0) {
+    labelEl.textContent = 'PIC';
+    labelEl.classList.add('text-[#5f6368]', 'dark:text-[#9aa0a6]');
+    labelEl.classList.remove('text-[#202124]', 'dark:text-[#e8eaed]', 'font-medium');
+  } else {
+    labelEl.textContent = selected.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(', ');
+    labelEl.classList.remove('text-[#5f6368]', 'dark:text-[#9aa0a6]');
+    labelEl.classList.add('text-[#202124]', 'dark:text-[#e8eaed]', 'font-medium');
+  }
+}
+
 function saveStateToSession() {
   sessionStorage.setItem('event_activeDivision', currentUserSession.division);
   sessionStorage.setItem('event_globalSearchQuery', tableFilter.globalSearchQuery);
@@ -159,10 +210,10 @@ function switchDivision(div) {
   fetchTableData();
 }
 
-function setupDynamicFormCategory() {
+function setupDynamicFormCategory(divisionOverride = null) {
   const categorySelect = document.getElementById('inputCategory');
   if (!categorySelect) return;
-  categorySelect.innerHTML = '<option value="">-- Pilih Kategori --</option>';
+  categorySelect.innerHTML = '<option value="" disabled selected>Kategori</option>';
 
   const categories = {
     cleaning: ['Routine Cleanup', 'Deep Cleaning', 'Chemical Spill', 'Restock Trigger', 'Neglect Notice'],
@@ -170,7 +221,8 @@ function setupDynamicFormCategory() {
     security: ['Facility Patrol', 'Access Breach', 'Property Lost/Found', 'Theft Incident', 'Gate Protocol']
   };
 
-  const targetCategories = categories[currentUserSession.division] || [];
+  const targetDiv = divisionOverride || currentUserSession.division;
+  const targetCategories = categories[targetDiv] || [];
   targetCategories.forEach(cat => {
     const opt = document.createElement('option');
     opt.value = cat;
@@ -318,6 +370,12 @@ document.addEventListener('click', (e) => {
     dropdown.classList.add('hidden');
   }
 
+  const picWrapper = document.getElementById('picDropdownWrapper');
+  const picMenu = document.getElementById('picDropdownMenu');
+  if (picWrapper && picMenu && !picMenu.classList.contains('hidden') && !picWrapper.contains(e.target)) {
+    picMenu.classList.add('hidden');
+  }
+
   const popover = document.getElementById('filterPopover');
   if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[id^="btn-filter-"]')) {
     tableFilter.closePopover();
@@ -325,16 +383,28 @@ document.addEventListener('click', (e) => {
 });
 
 function handleRealtimeUpdate(newRow) {
-  if (!newRow || !newRow.id || newRow.division_owner !== currentUserSession.division) return;
+  if (!newRow || !newRow.id) return;
+
+  const isVisible = isRowVisibleForDivision(newRow, currentUserSession.division);
+  const existingIdx = fetchedData.findIndex(r => r.id === newRow.id);
+
+  if (!isVisible) {
+    if (existingIdx !== -1) {
+      rawDataMap.delete(newRow.id);
+      fetchedData.splice(existingIdx, 1);
+      renderTable();
+    }
+    return;
+  }
 
   rawDataMap.set(newRow.id, newRow);
 
-  const idx = fetchedData.findIndex(r => r.id === newRow.id);
-  if (idx !== -1) {
-    fetchedData[idx] = newRow;
+  if (existingIdx !== -1) {
+    fetchedData[existingIdx] = newRow;
+    renderTable();
+  } else {
+    fetchTableData();
   }
-  
-  renderTable();
 }
 
 function triggerGlobalSearch() {
@@ -382,7 +452,8 @@ async function fetchTableData() {
   if (cardContainer) cardContainer.innerHTML = `<div class="p-4 text-center text-[#5f6368] dark:text-[#9aa0a6] text-xs">Memuat data...</div>`;
 
   try {
-    let countQuery = _supabase.from('event').select('*', { count: 'exact', head: true }).eq('division_owner', currentUserSession.division);
+    let countQuery = _supabase.from('event').select('*', { count: 'exact', head: true });
+    countQuery = applyDivisionOrPicFilter(countQuery, currentUserSession.division);
     countQuery = tableFilter.applyToSupabaseQuery(countQuery, ['logged_by', 'location', 'category', 'subject', 'details', 'action_taken']);
 
     const { count, error: countErr } = await countQuery;
@@ -405,7 +476,8 @@ async function fetchTableData() {
     const fromIndex = (currentPage - 1) * PAGE_SIZE;
     const toIndex = Math.min(currentPage * PAGE_SIZE - 1, totalRows - 1);
 
-    let dataQuery = _supabase.from('event').select('*').eq('division_owner', currentUserSession.division);
+    let dataQuery = _supabase.from('event').select('*');
+    dataQuery = applyDivisionOrPicFilter(dataQuery, currentUserSession.division);
     dataQuery = tableFilter.applyToSupabaseQuery(dataQuery, ['logged_by', 'location', 'category', 'subject', 'details', 'action_taken']);
 
     if (sortConfig.column && sortConfig.direction) {
@@ -461,6 +533,14 @@ function renderTable() {
       ? `<span class="px-2 py-0.5 text-[10px] font-medium rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400 border border-blue-200 dark:border-blue-800">In Progress</span>`
       : `<span class="px-2 py-0.5 text-[10px] font-medium rounded-full bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400 border border-rose-200 dark:border-rose-800">Open</span>`;
 
+    const pics = Array.isArray(row.pic) ? row.pic : [];
+    const picBadgesHtml = pics.length > 0
+      ? `<div class="flex flex-wrap items-center gap-1 mt-1">
+          <span class="text-[10px] text-[#5f6368] dark:text-[#9aa0a6]">PIC:</span>
+          ${pics.map(p => `<span class="px-1.5 py-0.2 rounded bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800/60 text-[10px] font-semibold capitalize">${escapeHtml(p)}</span>`).join('')}
+        </div>`
+      : '';
+
     const hasPhoto = row.link && (row.link.startsWith('http://') || row.link.startsWith('https://'));
     const photoBtn = hasPhoto 
       ? `<button onclick="openPhotoModal('${escapeHtml(row.link)}', 'Log #${row.id}')" class="px-2.5 py-1 bg-[#e8f0fe] dark:bg-[#2c384e] text-[#1a73e8] dark:text-[#8ab4f8] rounded-full border border-[#1a73e8]/20 text-[11px] font-medium active:scale-95 transition">Foto</button>`
@@ -481,6 +561,7 @@ function renderTable() {
       <td class="cell-subject p-2.5 max-w-xs">
         <div class="font-bold truncate">${escapeHtml(row.subject)}</div>
         <div class="text-[#5f6368] dark:text-[#9aa0a6] text-[11px] line-clamp-2 mt-0.5">${escapeHtml(row.details)}</div>
+        ${picBadgesHtml}
         ${row.action_taken ? `<div class="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">↳ Action: ${escapeHtml(row.action_taken)}</div>` : ''}
       </td>
       <td class="cell-link p-2.5 text-center">${photoBtn}</td>
@@ -507,6 +588,7 @@ function renderTable() {
         <div>
           <div class="font-bold text-[#202124] dark:text-[#e8eaed] text-xs">${escapeHtml(row.subject)}</div>
           <div class="text-[#5f6368] dark:text-[#9aa0a6] text-[11px] line-clamp-2 mt-0.5">${escapeHtml(row.details)}</div>
+          ${picBadgesHtml}
         </div>
 
         ${row.action_taken ? `<div class="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono">↳ Action: ${escapeHtml(row.action_taken)}</div>` : ''}
@@ -631,8 +713,12 @@ function openModal(mode, data = null) {
   const btnSave = document.getElementById('btnSaveEvent');
   const docControls = document.getElementById('docAttachmentControls');
   const btnRemovePhoto = document.getElementById('btnRemovePhoto');
+  const picBtn = document.getElementById('picDropdownBtn');
+  const picMenu = document.getElementById('picDropdownMenu');
 
   form.reset();
+  setSelectedPics([]);
+  if (picMenu) picMenu.classList.add('hidden');
   removeSelectedFile();
   stopCameraStream();
   switchDocMode('upload');
@@ -641,6 +727,9 @@ function openModal(mode, data = null) {
   if (mode === 'add') {
     title.innerText = 'Tambah Entry Event Baru';
     btnDelete.classList.add('hidden');
+    setupDynamicFormCategory();
+    document.getElementById('inputPriority').value = '';
+    document.getElementById('inputStatus').value = '';
   } else if (mode === 'edit' && data) {
     title.innerText = canWrite ? `Edit Entry #${data.id}` : `Detail Entry #${data.id} (Read Only)`;
     if (canWrite) {
@@ -649,11 +738,15 @@ function openModal(mode, data = null) {
       btnDelete.classList.add('hidden');
     }
 
+    // Load kategori sesuai division_owner asal task agar opsi terpilih selalu muncul
+    setupDynamicFormCategory(data.division_owner || currentUserSession.division);
+
     document.getElementById('editId').value = data.id;
     document.getElementById('inputLocation').value = data.location || '';
     document.getElementById('inputCategory').value = data.category || '';
     document.getElementById('inputPriority').value = data.priority || 'Low';
     document.getElementById('inputStatus').value = data.status || 'Open';
+    setSelectedPics(data.pic || []);
     document.getElementById('inputSubject').value = data.subject || '';
     document.getElementById('inputDetails').value = data.details || '';
     document.getElementById('inputActionTaken').value = data.action_taken || '';
@@ -666,6 +759,7 @@ function openModal(mode, data = null) {
   form.querySelectorAll('input:not([type="hidden"]), select, textarea').forEach(el => {
     el.disabled = !canWrite;
   });
+  if (picBtn) picBtn.disabled = !canWrite;
   if (docControls) docControls.classList.toggle('hidden', !canWrite);
   if (btnRemovePhoto) btnRemovePhoto.classList.toggle('hidden', !canWrite);
   if (btnSave) btnSave.classList.toggle('hidden', !canWrite);
@@ -680,6 +774,8 @@ function openModalForId(id) {
 
 function closeModal() {
   stopCameraStream();
+  const picMenu = document.getElementById('picDropdownMenu');
+  if (picMenu) picMenu.classList.add('hidden');
   document.getElementById('modal').classList.add('hidden');
 }
 
@@ -934,23 +1030,31 @@ async function saveData(e) {
 
     if (submitBtn) submitBtn.innerText = "Menyimpan...";
 
+    const selectedPics = getSelectedPics();
+
     const payload = {
       location: document.getElementById('inputLocation').value.trim(),
       category: document.getElementById('inputCategory').value,
       priority: document.getElementById('inputPriority').value,
       status: document.getElementById('inputStatus').value,
+      pic: selectedPics,
       subject: document.getElementById('inputSubject').value.trim(),
       details: document.getElementById('inputDetails').value.trim(),
       action_taken: document.getElementById('inputActionTaken').value.trim(),
-      link: photoUrl,
-      logged_by: currentUserSession.nama,
-      division_owner: currentUserSession.division
+      link: photoUrl
     };
 
     if (idVal) {
+      // Pertahankan division_owner & logged_by asli saat update
+      const existingRow = rawDataMap.get(Number(idVal)) || rawDataMap.get(idVal);
+      payload.division_owner = existingRow?.division_owner || currentUserSession.division;
+      payload.logged_by = existingRow?.logged_by || currentUserSession.nama;
+
       const { error } = await _supabase.from('event').update(payload).eq('id', idVal);
       if (error) throw error;
     } else {
+      payload.logged_by = currentUserSession.nama;
+      payload.division_owner = currentUserSession.division;
       payload.timestamp = new Date().toISOString();
       const { error } = await _supabase.from('event').insert([payload]);
       if (error) throw error;
@@ -1005,7 +1109,8 @@ async function processExportCSV() {
   const endDate = document.getElementById('exportEndDate').value;
 
   try {
-    let query = _supabase.from('event').select('*').eq('division_owner', currentUserSession.division).order('id', { ascending: false });
+    let query = _supabase.from('event').select('*').order('id', { ascending: false });
+    query = applyDivisionOrPicFilter(query, currentUserSession.division);
 
     if (startDate) query = query.gte('timestamp', startDate);
     if (endDate) query = query.lte('timestamp', endDate);
@@ -1018,11 +1123,14 @@ async function processExportCSV() {
       return;
     }
 
-    const headers = ['id', 'timestamp', 'logged_by', 'location', 'category', 'priority', 'subject', 'details', 'action_taken', 'status', 'link'];
+    const headers = ['id', 'timestamp', 'logged_by', 'division_owner', 'pic', 'location', 'category', 'priority', 'subject', 'details', 'action_taken', 'status', 'link'];
     const csvRows = [headers.join(',')];
 
     data.forEach(row => {
-      const values = headers.map(header => `"${String(row[header] ?? '').replace(/"/g, '""')}"`);
+      const values = headers.map(header => {
+        const val = header === 'pic' && Array.isArray(row[header]) ? row[header].join(', ') : (row[header] ?? '');
+        return `"${String(val).replace(/"/g, '""')}"`;
+      });
       csvRows.push(values.join(','));
     });
 
