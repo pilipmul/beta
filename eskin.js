@@ -3,7 +3,14 @@ const SUPABASE_URL = "https://sfblelnbczlvykqemhtm.supabase.co";
 const SUPABASE_KEY = "sb_publishable_9k7sUNqlqhRqjkUtSNpFPQ_VAspSZT0"; 
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-const LOGO_SUPABASE_URL = "https://sotpbc.vercel.app/Logon%20PCN.jpg";
+// Deteksi otomatis lokasi file eskin.js + fallback ke root & produksi
+const CURRENT_SCRIPT_URL = document.currentScript ? document.currentScript.src : window.location.href;
+const LOGO_CANDIDATES = [
+    new URL("../Logon%20PCN.jpg", CURRENT_SCRIPT_URL).href, // Jika eskin.js di subfolder (misal /js/eskin.js)
+    new URL("./Logon%20PCN.jpg", CURRENT_SCRIPT_URL).href,  // Jika eskin.js sejajar dengan Logon PCN.jpg
+    "/Logon%20PCN.jpg",                                     // Root domain aktif (Beta / Lokal / Produksi)
+    "https://djurnal.my.id/Logon%20PCN.jpg"                 // Fallback terakhir jika file tidak ada di repo
+];
 let logoBase64 = null;
 
 let itemMap = {}; 
@@ -68,29 +75,46 @@ function applyModalPermissionState() {
     }
 }
 
-// Utility Convert Gambar ke Base64
-function fetchImageAsBase64(url) {
-    return new Promise((resolve) => {
-        const img = new Image();
-        img.crossOrigin = "Anonymous";
-        img.onload = () => {
-            try {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.naturalWidth || img.width;
-                canvas.height = img.naturalHeight || img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.fillStyle = '#FFFFFF';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/jpeg', 0.9));
-            } catch (e) {
-                console.error("Gagal konversi logo:", e);
-                resolve(null);
-            }
-        };
-        img.onerror = () => resolve(null);
-        img.src = url;
-    });
+// Utility Convert Gambar ke Base64 secara berurutan dari kandidat path
+async function fetchImageAsBase64() {
+    const uniqueUrls = [...new Set(LOGO_CANDIDATES)];
+
+    for (const url of uniqueUrls) {
+        try {
+            const response = await fetch(url);
+            if (!response.ok) continue;
+
+            const blob = await response.blob();
+            const objectUrl = URL.createObjectURL(blob);
+
+            const base64 = await new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.naturalWidth || img.width;
+                    canvas.height = img.naturalHeight || img.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0);
+                    URL.revokeObjectURL(objectUrl);
+                    resolve(canvas.toDataURL('image/jpeg', 0.92));
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(objectUrl);
+                    resolve(null);
+                };
+                img.src = objectUrl;
+            });
+
+            if (base64) return base64;
+        } catch (e) {
+            // Lanjut ke kandidat path berikutnya
+        }
+    }
+
+    console.warn("Logon PCN.jpg tidak ditemukan di semua kandidat path:", uniqueUrls);
+    return null;
 }
 
 function formatRupiah(val) {
@@ -384,7 +408,11 @@ async function fetchNextNomor() {
 }
 
 // Generate File PDF via jsPDF & AutoTable
-function generateLocalPDF(payload) {
+async function generateLocalPDF(payload) {
+    if (!logoBase64) {
+        logoBase64 = await fetchImageAsBase64();
+    }
+
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a5' });
 
@@ -398,7 +426,13 @@ function generateLocalPDF(payload) {
 
     function drawLogo() {
         if (logoBase64) {
-            try { doc.addImage(logoBase64, 'JPEG', 10, 6, 18, 18); } catch (e) {}
+            try {
+                doc.addImage(logoBase64, 'JPEG', 10, 6, 18, 18);
+            } catch (e) {
+                console.error("jsPDF gagal render logo:", e);
+            }
+        } else {
+            console.warn("logoBase64 masih kosong saat generateLocalPDF dipanggil");
         }
     }
 
@@ -527,7 +561,7 @@ function generateLocalPDF(payload) {
 // Inisialisasi Modul Eskalasi
 async function initEskin() {
     try {
-        logoBase64 = await fetchImageAsBase64(LOGO_SUPABASE_URL);
+        logoBase64 = await fetchImageAsBase64();
         await fetchNextNomor();
 
         const { data: itemsData, error: itemsError } = await supabaseClient.from('item').select('*');
@@ -603,7 +637,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 // Jika mode Read Only (R), hanya unduh PDF tanpa menulis ke Supabase
                 if (!hasWritePermission()) {
-                    generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList });
+                    await generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList });
                     return;
                 }
 
@@ -627,7 +661,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 if (dbError) throw new Error("Gagal simpan ke database: " + dbError.message);
 
-                generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList });
+                await generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList });
 
                 alert(isEditMode ? "Data Eskalasi Berhasil Diperbarui & PDF Diunduh!" : "Data Eskalasi Berhasil Disimpan & PDF Diunduh!"); 
                 closeModalEskalasi();
