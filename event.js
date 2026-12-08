@@ -17,7 +17,9 @@ let selectedImageFile = null;
 
 let currentUserSession = {
   nama: "Operational User",
-  division: sessionStorage.getItem('event_activeDivision') || 'cleaning'
+  division: sessionStorage.getItem('event_activeDivision') || 'cleaning',
+  userBo: 'tcbu', // BO asli dari tabel users (tcbu, pbc, pbm)
+  activeBo: sessionStorage.getItem('event_activeBo') || 'pbc' // BO tampilan aktif (pbc atau pbm)
 };
 
 let globalSearchQuery = sessionStorage.getItem('event_globalSearchQuery') || '';
@@ -100,6 +102,57 @@ function getUserSessionName() {
   return userData.nama || userData.username || "Operational User";
 }
 
+// Ambil BO asli user dari session/DB
+function getUserBo() {
+  const userData = getUserData();
+  const bo = (userData?.bo || currentUserSession.userBo || '').toString().trim().toLowerCase();
+  if (['tcbu', 'pbc', 'pbm'].includes(bo)) return bo;
+  return 'tcbu';
+}
+
+// Cek apakah user memiliki hak toggle PBC <-> PBM (user tcbu atau Super Admin)
+function canSwitchBo() {
+  if (isSuperAdmin()) return true;
+  return getUserBo() === 'tcbu';
+}
+
+// Mendapatkan BO aktif saat ini ('pbc' atau 'pbm')
+function getActiveBo() {
+  if (!canSwitchBo()) {
+    const fixedBo = getUserBo();
+    return ['pbc', 'pbm'].includes(fixedBo) ? fixedBo : 'pbc';
+  }
+  const saved = (currentUserSession.activeBo || sessionStorage.getItem('event_activeBo') || 'pbc').toLowerCase();
+  return ['pbc', 'pbm'].includes(saved) ? saved : 'pbc';
+}
+
+// Berpindah tampilan BO (khusus user tcbu)
+function switchBo(bo) {
+  if (!canSwitchBo()) return;
+  const targetBo = String(bo).toLowerCase();
+  if (!['pbc', 'pbm'].includes(targetBo)) return;
+
+  currentUserSession.activeBo = targetBo;
+  sessionStorage.setItem('event_activeBo', targetBo);
+
+  renderHamburgerMenu();
+  currentPage = 1;
+  saveStateToSession();
+  fetchTableData();
+}
+
+// Cek visibilitas baris saat Realtime Update berdasarkan BO aktif
+function isRowVisibleForActiveBo(row) {
+  if (!row) return false;
+  const rowBo = (row.bo || '').toString().trim().toLowerCase();
+  return rowBo === getActiveBo();
+}
+
+// Terapkan filter BO aktif ke query Supabase
+function applyBoFilter(query) {
+  return query.eq('bo', getActiveBo());
+}
+
 function getDivisionFromPosition(position) {
   if (!position) return 'cleaning';
   const pos = position.toLowerCase();
@@ -171,6 +224,7 @@ function updatePicLabel() {
 
 function saveStateToSession() {
   sessionStorage.setItem('event_activeDivision', currentUserSession.division);
+  sessionStorage.setItem('event_activeBo', getActiveBo());
   sessionStorage.setItem('event_globalSearchQuery', tableFilter.globalSearchQuery);
   sessionStorage.setItem('event_sortConfig', JSON.stringify(sortConfig));
 
@@ -255,7 +309,9 @@ function renderHamburgerMenu() {
 
   const showingAll = isShowingAllStatuses();
   const currentDiv = currentUserSession.division;
+  const currentBo = getActiveBo();
   const canWrite = canWriteEvent();
+  const showBoToggle = canSwitchBo();
 
   const cleanerIconSvg = `
     <svg class="w-4 h-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" viewBox="0 0 24 24" fill="currentColor">
@@ -270,6 +326,18 @@ function renderHamburgerMenu() {
     </button>
   ` : '';
 
+  const boToggleHtml = showBoToggle ? `
+    <div class="px-3.5 py-1.5 text-[10px] font-bold text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider bg-[#f8f9fa] dark:bg-[#1e1e1e] border-t border-[#dadce0] dark:border-[#3c4043]">Pilih BO</div>
+    <div class="px-3 py-2 grid grid-cols-2 gap-1.5 border-b border-[#dadce0] dark:border-[#3c4043]">
+      <button type="button" onclick="switchBo('pbc'); toggleConnDropdown();" class="py-1.5 px-2 rounded-lg text-xs font-bold text-center transition cursor-pointer ${currentBo === 'pbc' ? 'bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124] shadow-xs' : 'bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#e8eaed] dark:hover:bg-[#353535]'}">
+        PBC
+      </button>
+      <button type="button" onclick="switchBo('pbm'); toggleConnDropdown();" class="py-1.5 px-2 rounded-lg text-xs font-bold text-center transition cursor-pointer ${currentBo === 'pbm' ? 'bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124] shadow-xs' : 'bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#e8eaed] dark:hover:bg-[#353535]'}">
+        PBM
+      </button>
+    </div>
+  ` : '';
+
   customContainer.innerHTML = `
     <!-- General Actions -->
     ${addEntryBtnHtml}
@@ -279,13 +347,16 @@ function renderHamburgerMenu() {
       <span>${showingAll ? 'Sembunyikan Resolved' : 'Tampilkan Semua Status'}</span>
     </button>
 
-    <button onclick="openExportModal(); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer border-b border-[#dadce0] dark:border-[#3c4043]">
+    <button onclick="openExportModal(); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer">
       <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
       <span>Export CSV</span>
     </button>
 
+    <!-- BO Toggle (Khusus User TCBU) -->
+    ${boToggleHtml}
+
     <!-- Division Selector Inside Hamburger Menu -->
-    <div class="px-3.5 py-1.5 text-[10px] font-bold text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider bg-[#f8f9fa] dark:bg-[#1e1e1e]">Pilih Divisi</div>
+    <div class="px-3.5 py-1.5 text-[10px] font-bold text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider bg-[#f8f9fa] dark:bg-[#1e1e1e] ${!showBoToggle ? 'border-t border-[#dadce0] dark:border-[#3c4043]' : ''}">Pilih Divisi</div>
     
     <button onclick="switchDivision('cleaning'); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center justify-between text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer ${currentDiv === 'cleaning' ? 'bg-blue-50/60 dark:bg-blue-950/40 font-bold text-[#1a73e8] dark:text-[#8ab4f8]' : ''}">
       <div class="flex items-center gap-2.5">
@@ -313,8 +384,66 @@ function renderHamburgerMenu() {
   `;
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+async function syncUserBoFromDatabase() {
+  const userData = getUserData();
+  if (!userData) return;
+
+  if (userData.bo && ['tcbu', 'pbc', 'pbm'].includes(String(userData.bo).trim().toLowerCase())) {
+    currentUserSession.userBo = String(userData.bo).trim().toLowerCase();
+    return;
+  }
+
+  try {
+    let query = _supabase.from('users').select('bo').limit(1);
+    if (userData.id) {
+      query = query.eq('id', userData.id);
+    } else if (userData.username) {
+      query = query.eq('username', userData.username);
+    } else if (userData.nama) {
+      query = query.eq('nama', userData.nama);
+    } else {
+      return;
+    }
+
+    const { data, error } = await query.maybeSingle();
+    if (!error && data?.bo) {
+      const normalizedBo = String(data.bo).trim().toLowerCase();
+      if (['tcbu', 'pbc', 'pbm'].includes(normalizedBo)) {
+        currentUserSession.userBo = normalizedBo;
+        const storageKey = localStorage.getItem("user") ? "localStorage" : "sessionStorage";
+        const rawStr = storageKey === "localStorage" ? localStorage.getItem("user") : sessionStorage.getItem("user");
+        if (rawStr) {
+          const parsed = JSON.parse(rawStr);
+          if (parsed.data) {
+            parsed.data.bo = normalizedBo;
+          } else {
+            parsed.bo = normalizedBo;
+          }
+          if (storageKey === "localStorage") {
+            localStorage.setItem("user", JSON.stringify(parsed));
+          } else {
+            sessionStorage.setItem("user", JSON.stringify(parsed));
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Gagal sinkronisasi BO user:", err);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
   currentUserSession.nama = getUserSessionName();
+  await syncUserBoFromDatabase();
+  currentUserSession.userBo = getUserBo();
+
+  // Set tampilan BO aktif awal
+  if (canSwitchBo()) {
+    const savedBo = (sessionStorage.getItem('event_activeBo') || 'pbc').toLowerCase();
+    currentUserSession.activeBo = ['pbc', 'pbm'].includes(savedBo) ? savedBo : 'pbc';
+  } else {
+    currentUserSession.activeBo = getActiveBo();
+  }
 
   if (!canWriteEvent()) {
     const badge = document.getElementById('readOnlyBadge');
@@ -347,8 +476,10 @@ document.addEventListener('DOMContentLoaded', () => {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'event' }, (payload) => {
       handleRealtimeUpdate(payload.new);
     })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event' }, () => {
-      fetchTableData();
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event' }, (payload) => {
+      if (isRowVisibleForActiveBo(payload.new)) {
+        fetchTableData();
+      }
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'event' }, () => {
       fetchTableData();
@@ -385,7 +516,7 @@ document.addEventListener('click', (e) => {
 function handleRealtimeUpdate(newRow) {
   if (!newRow || !newRow.id) return;
 
-  const isVisible = isRowVisibleForDivision(newRow, currentUserSession.division);
+  const isVisible = isRowVisibleForActiveBo(newRow) && isRowVisibleForDivision(newRow, currentUserSession.division);
   const existingIdx = fetchedData.findIndex(r => r.id === newRow.id);
 
   if (!isVisible) {
@@ -453,6 +584,7 @@ async function fetchTableData() {
 
   try {
     let countQuery = _supabase.from('event').select('*', { count: 'exact', head: true });
+    countQuery = applyBoFilter(countQuery);
     countQuery = applyDivisionOrPicFilter(countQuery, currentUserSession.division);
     countQuery = tableFilter.applyToSupabaseQuery(countQuery, ['logged_by', 'location', 'category', 'subject', 'details', 'action_taken']);
 
@@ -477,6 +609,7 @@ async function fetchTableData() {
     const toIndex = Math.min(currentPage * PAGE_SIZE - 1, totalRows - 1);
 
     let dataQuery = _supabase.from('event').select('*');
+    dataQuery = applyBoFilter(dataQuery);
     dataQuery = applyDivisionOrPicFilter(dataQuery, currentUserSession.division);
     dataQuery = tableFilter.applyToSupabaseQuery(dataQuery, ['logged_by', 'location', 'category', 'subject', 'details', 'action_taken']);
 
@@ -724,8 +857,10 @@ function openModal(mode, data = null) {
   switchDocMode('upload');
   document.getElementById('editId').value = '';
 
+  const activeBoUpper = getActiveBo().toUpperCase();
+
   if (mode === 'add') {
-    title.innerText = 'Tambah Entry Event Baru';
+    title.innerText = `Tambah Entry ${activeBoUpper}`;
     btnDelete.classList.add('hidden');
     setupDynamicFormCategory();
     document.getElementById('inputPriority').value = '';
@@ -1045,14 +1180,17 @@ async function saveData(e) {
     };
 
     if (idVal) {
-      // Pertahankan division_owner & logged_by asli saat update
+      // Pertahankan division_owner, logged_by, dan bo asli saat update
       const existingRow = rawDataMap.get(Number(idVal)) || rawDataMap.get(idVal);
       payload.division_owner = existingRow?.division_owner || currentUserSession.division;
       payload.logged_by = existingRow?.logged_by || currentUserSession.nama;
+      payload.bo = existingRow?.bo || getActiveBo();
 
       const { error } = await _supabase.from('event').update(payload).eq('id', idVal);
       if (error) throw error;
     } else {
+      // Entry baru otomatis masuk sesuai BO dari tampilan yang sedang aktif
+      payload.bo = getActiveBo();
       payload.logged_by = currentUserSession.nama;
       payload.division_owner = currentUserSession.division;
       payload.timestamp = new Date().toISOString();
@@ -1094,7 +1232,7 @@ async function deleteDataInModal() {
 }
 
 function openExportModal() {
-  document.getElementById('exportDivisionText').value = currentUserSession.division;
+  document.getElementById('exportDivisionText').value = `${currentUserSession.division} (${getActiveBo().toUpperCase()})`;
   document.getElementById('exportStartDate').value = '';
   document.getElementById('exportEndDate').value = '';
   document.getElementById('exportModal').classList.remove('hidden');
@@ -1110,6 +1248,7 @@ async function processExportCSV() {
 
   try {
     let query = _supabase.from('event').select('*').order('id', { ascending: false });
+    query = applyBoFilter(query);
     query = applyDivisionOrPicFilter(query, currentUserSession.division);
 
     if (startDate) query = query.gte('timestamp', startDate);
@@ -1123,7 +1262,7 @@ async function processExportCSV() {
       return;
     }
 
-    const headers = ['id', 'timestamp', 'logged_by', 'division_owner', 'pic', 'location', 'category', 'priority', 'subject', 'details', 'action_taken', 'status', 'link'];
+    const headers = ['id', 'timestamp', 'bo', 'logged_by', 'division_owner', 'pic', 'location', 'category', 'priority', 'subject', 'details', 'action_taken', 'status', 'link'];
     const csvRows = [headers.join(',')];
 
     data.forEach(row => {
@@ -1138,7 +1277,7 @@ async function processExportCSV() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `event_${currentUserSession.division}_export_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute('download', `event_${getActiveBo()}_${currentUserSession.division}_export_${new Date().toISOString().slice(0,10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
