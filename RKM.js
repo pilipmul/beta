@@ -219,6 +219,10 @@ function renderPicTags() {
     tag.innerHTML = `${pic} <span class="btn-remove" onclick="removePic('${pic}')">×</span>`;
     container.insertBefore(tag, inputSearch);
   });
+
+  if (inputSearch) {
+    inputSearch.placeholder = selectedPicsArray.length > 0 ? "Tambah PIC..." : "PIC (Ketik untuk memilih...)";
+  }
 }
 
 function handleSearchInput(input) {

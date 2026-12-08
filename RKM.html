@@ -301,39 +301,27 @@
         <button onclick="closeModalForm()" class="text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white text-xl font-bold cursor-pointer">×</button>
       </div>
       
-      <form id="rkmForm" class="p-4 sm:p-6 space-y-3.5 text-xs overflow-y-auto custom-scroll flex-1">
+      <form id="rkmForm" class="p-4 sm:p-6 space-y-3 text-xs overflow-y-auto custom-scroll flex-1">
         <input type="hidden" id="inpId">
         
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">Tanggal</label>
-            <input type="date" id="inpTanggal" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required>
-          </div>
-          <div>
-            <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">Type</label>
-            <select id="inpType" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required>
-              <option value="RKM">RKM</option>
-              <option value="Complain">Complain</option>
-            </select>
-          </div>
-          <div>
-            <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">Sumber</label>
-            <input type="text" id="inpSumber" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required>
-          </div>
+          <input type="date" id="inpTanggal" title="Tanggal" placeholder="Tanggal" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required>
+          
+          <select id="inpType" title="Type" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required>
+            <option value="RKM">Type: RKM</option>
+            <option value="Complain">Type: Complain</option>
+          </select>
+          
+          <input type="text" id="inpSumber" placeholder="Sumber" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required>
         </div>
 
-        <div>
-          <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">Case (Rencana & Kendala)</label>
-          <textarea id="inpCase" rows="3" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
-        </div>
+        <textarea id="inpCase" rows="3" placeholder="Case (Rencana & Kendala)" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" required></textarea>
         
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">PIC</label>
             <div class="pic-tag-container w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-1.5 focus-within:ring-2 focus-within:ring-blue-500" id="picTagContainer" onclick="focusPicInput()">
-              <input type="text" id="inpPicSearch" class="pic-input-search bg-transparent text-[#202124] dark:text-[#e8eaed] outline-none" placeholder="Ketik PIC..." list="picDatalist" oninput="handlePicSelect(this)">
+              <input type="text" id="inpPicSearch" class="pic-input-search bg-transparent text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] outline-none" placeholder="PIC (Ketik untuk memilih...)" list="picDatalist" oninput="handlePicSelect(this)">
             </div>
-            <p class="text-[10px] text-[#5f6368] dark:text-[#9aa0a6] mt-1">Ketik nama PIC untuk memilih dari daftar opsi.</p>
 
             <datalist id="picDatalist">
               <option value="GA"></option>
@@ -350,25 +338,16 @@
             </datalist>
           </div>
 
-          <div>
-            <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">Target Selesai</label>
-            <input type="text" id="inpTarget" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none" placeholder="Contoh: W3 Juli 2026">
-          </div>
+          <input type="text" id="inpTarget" placeholder="Target Selesai (Contoh: W3 Juli 2026)" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
         </div>
 
-        <div>
-          <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">Update Progress & Realisasi</label>
-          <textarea id="inpUpdate" rows="3" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
-        </div>
+        <textarea id="inpUpdate" rows="3" placeholder="Update Progress & Realisasi" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
 
-        <div>
-          <label class="block font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase mb-1">Status Case</label>
-          <select id="inpStatus" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 font-bold focus:ring-2 focus:ring-blue-500 focus:outline-none">
-            <option value="Open">Open (In Progress)</option>
-            <option value="Done" class="bg-emerald-100 text-emerald-800">Done (Completed)</option>
-            <option value="Close" class="bg-blue-100 text-blue-800">Close (Closed)</option>
-          </select>
-        </div>
+        <select id="inpStatus" title="Status Case" class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-lg px-3 py-2 font-bold focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          <option value="Open">Status: Open (In Progress)</option>
+          <option value="Done" class="bg-emerald-100 text-emerald-800">Status: Done (Completed)</option>
+          <option value="Close" class="bg-blue-100 text-blue-800">Status: Close (Closed)</option>
+        </select>
 
         <div class="pt-3 flex justify-between items-center border-t border-[#f1f3f4] dark:border-[#3c4043] shrink-0">
           <button type="button" id="btnDeleteModal" class="hidden px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold transition cursor-pointer" onclick="deleteFromModal()">
