@@ -14,6 +14,9 @@ let fetchedData = [];
 let currentPhotos = { before: "", after: "", objectName: "" };
 let selectedFiles = { before: null, after: null };
 
+let globalSearchQuery = sessionStorage.getItem('sr_globalSearchQuery') || '';
+let sortConfig = JSON.parse(sessionStorage.getItem('sr_sortConfig')) || { column: null, direction: null };
+
 // INSTANCE TABLE FILTER MANAGER
 let tableFilter;
 
@@ -27,15 +30,16 @@ function canWriteSr() {
   return false;
 }
 
-let globalSearchQuery = sessionStorage.getItem('sr_globalSearchQuery') || '';
-let sortConfig = JSON.parse(sessionStorage.getItem('sr_sortConfig')) || { column: null, direction: null };
-
 function initTableFilter() {
   tableFilter = new TableFilterManager({
     tableName: 'logbook',
     supabaseClient: db,
     columns: ['no', 'subject', 'item', 'date', 'notes'],
+    searchColumns: ['subject', 'item', 'notes'],
+    numericColumns: ['no'],
     dateColumns: ['date'],
+    jsonbColumns: [],
+    storageKey: 'sr_filterSelections',
     globalSearchQuery: globalSearchQuery,
     onFilterChange: () => {
       currentPage = 1;
@@ -43,35 +47,12 @@ function initTableFilter() {
       fetchTableData();
     }
   });
-
-  // Restore saved filter selections
-  try {
-    const savedFilters = JSON.parse(sessionStorage.getItem('sr_filterSelections'));
-    if (savedFilters && typeof savedFilters === 'object') {
-      Object.keys(savedFilters).forEach(key => {
-        if (Array.isArray(savedFilters[key])) {
-          tableFilter.filterSelections[key] = new Set(savedFilters[key]);
-        }
-      });
-    }
-  } catch {
-    tableFilter.filterSelections = {};
-  }
 }
 
 function saveStateToSession() {
-  sessionStorage.setItem('sr_globalSearchQuery', globalSearchQuery);
+  sessionStorage.setItem('sr_globalSearchQuery', tableFilter ? tableFilter.globalSearchQuery : globalSearchQuery);
   sessionStorage.setItem('sr_sortConfig', JSON.stringify(sortConfig));
-
-  if (tableFilter) {
-    const serializableFilters = {};
-    Object.keys(tableFilter.filterSelections).forEach(key => {
-      if (tableFilter.filterSelections[key] && tableFilter.filterSelections[key].size > 0) {
-        serializableFilters[key] = Array.from(tableFilter.filterSelections[key]);
-      }
-    });
-    sessionStorage.setItem('sr_filterSelections', JSON.stringify(serializableFilters));
-  }
+  if (tableFilter) tableFilter.saveToSession();
 }
 
 function toggleHamburgerMenu(e) {
@@ -174,11 +155,6 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 document.addEventListener('click', (e) => {
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[onclick*="toggleFilterMenu"]')) {
-    closeFilterPopover();
-  }
-
   const dropdown = document.getElementById('customDropdownMenu');
   const btn = document.getElementById('hamburgerBtn');
   if (dropdown && !dropdown.classList.contains('hidden')) {
@@ -208,39 +184,13 @@ function clearGlobalSearch() {
   fetchTableData();
 }
 
-function updateFilterButtonStyles() {
-  const allColumns = ['no', 'subject', 'item', 'date', 'notes'];
-
-  allColumns.forEach(col => {
-    const btn = document.getElementById(`btn-filter-${col}`);
-    if (!btn) return;
-
-    const isActive = tableFilter && tableFilter.filterSelections[col] && tableFilter.filterSelections[col].size > 0;
-
-    if (isActive) {
-      btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] cursor-pointer transition-transform duration-150 scale-140 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-    } else {
-      btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white cursor-pointer transition-transform duration-150 scale-100 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-    }
-  });
-}
-
-function applySupabaseFilters(query) {
-  if (tableFilter) {
-    return tableFilter.applyToSupabaseQuery(query, ['subject', 'item', 'notes']);
-  }
-  return query;
-}
-
 async function fetchTableData() {
   const tbody = document.getElementById('tableBody');
   tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Memuat data...</td></tr>`;
 
   try {
     let countQuery = db.from('logbook').select('*', { count: 'exact', head: true });
-    countQuery = applySupabaseFilters(countQuery);
+    countQuery = tableFilter.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
     if (countErr) throw countErr;
@@ -250,8 +200,9 @@ async function fetchTableData() {
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data perbaikan tidak ditemukan.</td></tr>`;
+      fetchedData = [];
       updatePaginationUI();
-      updateFilterButtonStyles();
+      if (tableFilter) tableFilter.updateButtonStyles();
       return;
     }
 
@@ -262,7 +213,7 @@ async function fetchTableData() {
     const toIndex = Math.min(currentPage * PAGE_SIZE - 1, totalRows - 1);
 
     let dataQuery = db.from('logbook').select('*');
-    dataQuery = applySupabaseFilters(dataQuery);
+    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery);
 
     if (sortConfig.column && sortConfig.direction) {
       dataQuery = dataQuery.order(sortConfig.column, { ascending: sortConfig.direction === 'asc' });
@@ -282,7 +233,7 @@ async function fetchTableData() {
     renderTable();
 
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-red-500 font-medium">Gagal memuat data dari Supabase.<br><span class="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">Error: ${err.message}</span></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-red-500 font-medium">Gagal memuat data dari Supabase.<br><span class="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">Error: ${escapeHtml(err.message)}</span></td></tr>`;
   }
 }
 
@@ -293,7 +244,7 @@ function renderTable() {
   if (fetchedData.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ada data yang sesuai filter.</td></tr>`;
     updatePaginationUI();
-    updateFilterButtonStyles();
+    if (tableFilter) tableFilter.updateButtonStyles();
     return;
   }
 
@@ -323,40 +274,19 @@ function renderTable() {
   });
 
   updatePaginationUI();
-  updateFilterButtonStyles();
+  if (tableFilter) tableFilter.updateButtonStyles();
 }
 
-// INTEGRASI DELEGASI FILTER TERUSAN KE TABLE FILTER MANAGER
 function toggleFilterMenu(columnKey, event) {
   if (tableFilter) {
     tableFilter.toggleMenu(columnKey, event, fetchedData);
   }
 }
 
-function closeFilterPopover() {
-  if (tableFilter) tableFilter.closePopover();
-}
-
-function renderFilterCheckboxes() {
-  if (tableFilter) tableFilter.renderCheckboxes();
-}
-
-function toggleSelectAllFilters(checked) {
-  if (tableFilter) tableFilter.toggleSelectAll(checked);
-}
-
-function clearFilterColumn() {
-  if (tableFilter) tableFilter.clearColumn();
-}
-
-function applyFilter() {
-  if (tableFilter) tableFilter.applyFilter();
-}
-
 function applySort(direction) {
   if (tableFilter) {
     sortConfig = { column: tableFilter.activeFilterColumn, direction };
-    closeFilterPopover();
+    tableFilter.closePopover();
     currentPage = 1;
     saveStateToSession();
     fetchTableData();
@@ -545,7 +475,6 @@ async function handleDeleteFromModal() {
   }
 }
 
-// PERBAIKAN PADA FUNGSI UPLOAD GOOGLE DRIVE UNTUK MENANGANI ERROR PARSING JSON & HTML RESPONSES
 async function uploadToGoogleDrive(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

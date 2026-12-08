@@ -19,20 +19,6 @@ let currentViewMode = 'casual'; // 'casual' atau 'analisa'
 let globalSearchQuery = sessionStorage.getItem('inventory_globalSearchQuery') || '';
 let sortConfig = JSON.parse(sessionStorage.getItem('inventory_sortConfig')) || { column: null, direction: null };
 
-let filterSelections = {};
-try {
-  const savedFilters = JSON.parse(sessionStorage.getItem('inventory_filterSelections'));
-  if (savedFilters && typeof savedFilters === 'object') {
-    Object.keys(savedFilters).forEach(key => {
-      if (Array.isArray(savedFilters[key])) {
-        filterSelections[key] = new Set(savedFilters[key]);
-      }
-    });
-  }
-} catch {
-  filterSelections = {};
-}
-
 function canWriteInventory() {
   if (typeof window.canWriteModule === 'function') {
     return window.canWriteModule('item') || window.canWriteModule('inventory');
@@ -43,15 +29,7 @@ function canWriteInventory() {
 function saveStateToSession() {
   sessionStorage.setItem('inventory_globalSearchQuery', globalSearchQuery);
   sessionStorage.setItem('inventory_sortConfig', JSON.stringify(sortConfig));
-
-  const activeFilters = casualFilterManager ? casualFilterManager.filterSelections : filterSelections;
-  const serializableFilters = {};
-  Object.keys(activeFilters).forEach(key => {
-    if (activeFilters[key] && activeFilters[key].size > 0) {
-      serializableFilters[key] = Array.from(activeFilters[key]);
-    }
-  });
-  sessionStorage.setItem('inventory_filterSelections', JSON.stringify(serializableFilters));
+  if (casualFilterManager) casualFilterManager.saveToSession();
 }
 
 function toggleHamburgerMenu(e) {
@@ -63,7 +41,7 @@ function toggleHamburgerMenu(e) {
 function switchViewMode(mode) {
   currentViewMode = mode;
   const badge = document.getElementById('viewModeBadge');
-  
+
   if (badge) {
     if (mode === 'analisa') {
       badge.innerText = 'Analisa View';
@@ -83,7 +61,7 @@ function renderHamburgerMenuContent() {
   if (!container) return;
 
   let html = '';
-  
+
   if (currentViewMode === 'casual') {
     html += `
       <button onclick="switchViewMode('analisa'); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
@@ -138,27 +116,33 @@ function renderCurrentView() {
 }
 
 function initCasualFilterManager() {
-  if (!casualFilterManager && typeof TableFilterManager !== 'undefined') {
+  if (typeof TableFilterManager === 'undefined') return;
+
+  if (!casualFilterManager) {
     casualFilterManager = new TableFilterManager({
       tableName: 'item',
       supabaseClient: _supabase,
       columns: ['no', 'item', 'code', 'satuan', 'coa', 'balance', 'project'],
+      searchColumns: ['item', 'code', 'satuan', 'coa', 'project'],
       numericColumns: ['no', 'balance'],
       dateColumns: [],
-      popoverId: 'filterPopover',
-      containerId: 'filterItemsList',
-      searchInputId: 'filterSearchInput',
-      selectAllId: 'selectAllCheckbox',
+      storageKey: 'inventory_filterSelections',
+      globalSearchQuery: globalSearchQuery,
       onFilterChange: () => {
         currentPage = 1;
         saveStateToSession();
         fetchTableData();
       }
     });
-
-    if (Object.keys(filterSelections).length > 0) {
-      casualFilterManager.filterSelections = filterSelections;
-    }
+  } else {
+    // Re-bind elemen DOM popover saat kembali dari Analisa View ke Casual View
+    casualFilterManager.popoverEl = document.getElementById('filterPopover');
+    casualFilterManager.containerEl = document.getElementById('filterItemsList');
+    casualFilterManager.searchInputEl = document.getElementById('filterSearchInput');
+    casualFilterManager.selectAllCbEl = document.getElementById('selectAllCheckbox');
+    casualFilterManager.globalSearchQuery = globalSearchQuery;
+    casualFilterManager._bindEvents();
+    casualFilterManager.bindGlobalHelpers();
   }
 }
 
@@ -217,10 +201,10 @@ function getCasualViewHtml() {
           
           <div class="flex justify-between items-center text-[11px] text-[#5f6368] dark:text-[#9aa0a6] px-1">
             <label class="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" id="selectAllCheckbox" onchange="if(casualFilterManager) casualFilterManager.toggleSelectAll(this.checked)" />
+              <input type="checkbox" id="selectAllCheckbox" />
               Pilih Semua
             </label>
-            <button onclick="if(casualFilterManager) casualFilterManager.clearColumn()" class="text-[#1a73e8] dark:text-[#8ab4f8] font-medium cursor-pointer">Reset</button>
+            <button onclick="clearFilterColumn()" class="text-[#1a73e8] dark:text-[#8ab4f8] font-medium cursor-pointer">Reset</button>
           </div>
 
           <div id="filterItemsList" class="max-h-36 overflow-y-auto space-y-1 pr-1 border border-[#f1f3f4] dark:border-[#3c4043] rounded-xl p-1.5 bg-[#f8f9fa] dark:bg-[#1e1e1e] custom-scroll">
@@ -228,7 +212,7 @@ function getCasualViewHtml() {
 
           <div class="flex gap-2 pt-2 border-t border-[#f1f3f4] dark:border-[#3c4043]">
             <button onclick="closeFilterPopover()" class="w-1/2 py-1.5 bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#5f6368] dark:text-[#bdc1c6] rounded-xl font-medium cursor-pointer">Batal</button>
-            <button onclick="if(casualFilterManager) casualFilterManager.applyFilter()" class="w-1/2 py-1.5 bg-[#1a73e8] dark:bg-[#8ab4f8] text-white dark:text-[#202124] rounded-xl font-medium shadow-sm cursor-pointer">Terapkan</button>
+            <button onclick="applyFilter()" class="w-1/2 py-1.5 bg-[#1a73e8] dark:bg-[#8ab4f8] text-white dark:text-[#202124] rounded-xl font-medium shadow-sm cursor-pointer">Terapkan</button>
           </div>
         </div>
       </div>
@@ -327,21 +311,17 @@ document.addEventListener('click', (e) => {
   if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
     dropdown.classList.add('hidden');
   }
-
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[onclick*="toggleFilterMenu"]')) {
-    closeFilterPopover();
-  }
 });
 
 function triggerGlobalSearch() {
   const val = document.getElementById('globalSearchInput').value.trim();
   globalSearchQuery = val;
   window.globalSearchQuery = val;
+  if (casualFilterManager) casualFilterManager.globalSearchQuery = val;
   currentPage = 1;
   document.getElementById('btnClearSearch').classList.toggle('hidden', val === '');
   saveStateToSession();
-  
+
   if (currentViewMode === 'casual') {
     fetchTableData();
   } else if (currentViewMode === 'analisa') {
@@ -356,9 +336,10 @@ function clearGlobalSearch() {
   document.getElementById('btnClearSearch').classList.add('hidden');
   globalSearchQuery = '';
   window.globalSearchQuery = '';
+  if (casualFilterManager) casualFilterManager.globalSearchQuery = '';
   currentPage = 1;
   saveStateToSession();
-  
+
   if (currentViewMode === 'casual') {
     fetchTableData();
   } else if (currentViewMode === 'analisa') {
@@ -368,58 +349,6 @@ function clearGlobalSearch() {
   }
 }
 
-function updateFilterButtonStyles() {
-  const allColumns = ['no', 'item', 'code', 'satuan', 'coa', 'balance', 'project'];
-
-  allColumns.forEach(col => {
-    const btn = document.getElementById(`btn-filter-${col}`);
-    if (!btn) return;
-
-    const activeFilters = casualFilterManager ? casualFilterManager.filterSelections : filterSelections;
-    const isActive = activeFilters[col] && activeFilters[col].size > 0;
-
-    if (isActive) {
-      btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] cursor-pointer transition-transform duration-150 scale-140 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-    } else {
-      btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white cursor-pointer transition-transform duration-150 scale-100 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-    }
-  });
-}
-
-function applySupabaseFilters(query) {
-  if (globalSearchQuery !== '') {
-    query = query.or(
-      `item.ilike.%${globalSearchQuery}%,` +
-      `code.ilike.%${globalSearchQuery}%,` +
-      `satuan.ilike.%${globalSearchQuery}%,` +
-      `coa.ilike.%${globalSearchQuery}%,` +
-      `project.ilike.%${globalSearchQuery}%`
-    );
-  }
-
-  const activeFilters = casualFilterManager ? casualFilterManager.filterSelections : filterSelections;
-
-  for (const colKey in activeFilters) {
-    const selectedSet = activeFilters[colKey];
-    if (selectedSet && selectedSet.size > 0) {
-      const selectedArray = Array.from(selectedSet);
-      const hasBlank = selectedArray.includes('-');
-      const nonBlankValues = selectedArray.filter(v => v !== '-');
-
-      if (hasBlank && nonBlankValues.length > 0) {
-        query = query.or(`${colKey}.in.(${nonBlankValues.map(v => `"${v}"`).join(',')}),${colKey}.is.null,${colKey}.eq.`);
-      } else if (hasBlank) {
-        query = query.or(`${colKey}.is.null,${colKey}.eq.`);
-      } else if (nonBlankValues.length > 0) {
-        query = query.in(colKey, nonBlankValues);
-      }
-    }
-  }
-  return query;
-}
-
 async function fetchTableData() {
   const tbody = document.getElementById('tableBody');
   if (!tbody) return;
@@ -427,7 +356,7 @@ async function fetchTableData() {
 
   try {
     let countQuery = _supabase.from('item').select('*', { count: 'exact', head: true });
-    countQuery = applySupabaseFilters(countQuery);
+    if (casualFilterManager) countQuery = casualFilterManager.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
     if (countErr) throw countErr;
@@ -437,8 +366,9 @@ async function fetchTableData() {
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data inventory tidak ditemukan.</td></tr>`;
+      fetchedData = [];
       updatePaginationUI();
-      updateFilterButtonStyles();
+      if (casualFilterManager) casualFilterManager.updateButtonStyles();
       return;
     }
 
@@ -449,7 +379,7 @@ async function fetchTableData() {
     const toIndex = Math.min(currentPage * PAGE_SIZE - 1, totalRows - 1);
 
     let dataQuery = _supabase.from('item').select('*');
-    dataQuery = applySupabaseFilters(dataQuery);
+    if (casualFilterManager) dataQuery = casualFilterManager.applyToSupabaseQuery(dataQuery);
 
     if (sortConfig.column && sortConfig.direction) {
       dataQuery = dataQuery.order(sortConfig.column, { ascending: sortConfig.direction === 'asc' });
@@ -483,7 +413,7 @@ function renderTable() {
   if (fetchedData.length === 0) {
     tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ada data yang sesuai filter.</td></tr>`;
     updatePaginationUI();
-    updateFilterButtonStyles();
+    if (casualFilterManager) casualFilterManager.updateButtonStyles();
     return;
   }
 
@@ -509,7 +439,7 @@ function renderTable() {
   });
 
   updatePaginationUI();
-  updateFilterButtonStyles();
+  if (casualFilterManager) casualFilterManager.updateButtonStyles();
 }
 
 function toggleFilterMenu(columnKey, event) {
@@ -519,20 +449,11 @@ function toggleFilterMenu(columnKey, event) {
   }
 }
 
-function closeFilterPopover() {
-  if (casualFilterManager) {
-    casualFilterManager.closePopover();
-  } else {
-    const popover = document.getElementById('filterPopover');
-    if (popover) popover.classList.add('hidden');
-  }
-}
-
 function applySort(direction) {
   const colKey = casualFilterManager ? casualFilterManager.activeFilterColumn : null;
   if (!colKey) return;
   sortConfig = { column: colKey, direction };
-  closeFilterPopover();
+  if (casualFilterManager) casualFilterManager.closePopover();
   currentPage = 1;
   saveStateToSession();
   fetchTableData();
@@ -698,7 +619,7 @@ async function saveData(e) {
     }
 
     closeModal();
-    if (casualFilterManager) casualFilterManager.dbColumnOptions = {};
+    if (casualFilterManager) casualFilterManager.dbFilterOptions = {};
     await fetchTableData();
 
   } catch (err) {
@@ -725,7 +646,7 @@ async function deleteDataInModal() {
     if (error) throw error;
 
     closeModal();
-    if (casualFilterManager) casualFilterManager.dbColumnOptions = {};
+    if (casualFilterManager) casualFilterManager.dbFilterOptions = {};
     await fetchTableData();
 
   } catch (err) {
@@ -745,7 +666,7 @@ async function exportCSV() {
 
   try {
     let query = _supabase.from('item').select('*').order('no', { ascending: true });
-    query = applySupabaseFilters(query);
+    if (casualFilterManager) query = casualFilterManager.applyToSupabaseQuery(query);
 
     const { data, error } = await query;
     if (error) throw error;

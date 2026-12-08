@@ -62,7 +62,11 @@ function initTableFilter() {
       tableName: currentSourceTable,
       supabaseClient: _supabase,
       columns: ['no', 'lokasi', 'nama_toko', 'luas', 'tipe', 'penyewa', 'komoditi', 'status', 'cp', 'validasi', 'update'],
+      searchColumns: ['lokasi', 'nama_toko', 'tipe', 'penyewa', 'status', 'komoditi', 'cp'],
+      numericColumns: ['no'],
       dateColumns: ['update'],
+      jsonbColumns: ['validasi', 'update'],
+      storageKey: 'tenant_filterSelections',
       globalSearchQuery: globalSearchQuery,
       onFilterChange: () => {
         currentPage = 1;
@@ -70,36 +74,14 @@ function initTableFilter() {
         fetchTableData();
       }
     });
-
-    try {
-      const savedFilters = JSON.parse(sessionStorage.getItem('tenant_filterSelections'));
-      if (savedFilters && typeof savedFilters === 'object') {
-        Object.keys(savedFilters).forEach(key => {
-          if (Array.isArray(savedFilters[key])) {
-            tableFilter.filterSelections[key] = new Set(savedFilters[key]);
-          }
-        });
-      }
-    } catch {
-      if (tableFilter) tableFilter.filterSelections = {};
-    }
   }
 }
 
 function saveStateToSession() {
-  sessionStorage.setItem('tenant_globalSearchQuery', globalSearchQuery);
+  sessionStorage.setItem('tenant_globalSearchQuery', tableFilter ? tableFilter.globalSearchQuery : globalSearchQuery);
   sessionStorage.setItem('tenant_sortConfig', JSON.stringify(sortConfig));
   sessionStorage.setItem('tenant_activeTable', currentSourceTable);
-
-  if (tableFilter && tableFilter.filterSelections) {
-    const serializableFilters = {};
-    Object.keys(tableFilter.filterSelections).forEach(key => {
-      if (tableFilter.filterSelections[key] && tableFilter.filterSelections[key].size > 0) {
-        serializableFilters[key] = Array.from(tableFilter.filterSelections[key]);
-      }
-    });
-    sessionStorage.setItem('tenant_filterSelections', JSON.stringify(serializableFilters));
-  }
+  if (tableFilter) tableFilter.saveToSession();
 }
 
 function toggleHamburgerMenu(e) {
@@ -125,14 +107,15 @@ function switchTenantSource(targetTable) {
 
   currentSourceTable = targetTable;
   currentPage = 1;
-  saveStateToSession();
 
   // Re-initialize filter table & realtime listener
   if (tableFilter) {
     tableFilter.tableName = currentSourceTable;
     tableFilter.filterSelections = {};
+    tableFilter.dbFilterOptions = {};
   }
-  
+
+  saveStateToSession();
   setupRealtimeSubscription();
   fetchTableData();
   renderHamburgerMenuContent();
@@ -281,11 +264,6 @@ document.addEventListener('click', (e) => {
   if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
     dropdown.classList.add('hidden');
   }
-
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[onclick*="toggleFilterMenu"]')) {
-    closeFilterPopover();
-  }
 });
 
 function triggerGlobalSearch() {
@@ -306,25 +284,6 @@ function clearGlobalSearch() {
   currentPage = 1;
   saveStateToSession();
   fetchTableData();
-}
-
-function updateFilterButtonStyles() {
-  const allColumns = ['no', 'lokasi', 'nama_toko', 'luas', 'tipe', 'penyewa', 'komoditi', 'status', 'cp', 'validasi', 'update'];
-
-  allColumns.forEach(col => {
-    const btn = document.getElementById(`btn-filter-${col}`);
-    if (!btn) return;
-
-    const isActive = tableFilter && tableFilter.filterSelections && tableFilter.filterSelections[col] && tableFilter.filterSelections[col].size > 0;
-
-    if (isActive) {
-      btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] cursor-pointer transition-transform duration-150 scale-140 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-    } else {
-      btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white cursor-pointer transition-transform duration-150 scale-100 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-    }
-  });
 }
 
 function applySupabaseFilters(query) {
@@ -354,9 +313,7 @@ function applySupabaseFilters(query) {
   }
 
   if (tableFilter && typeof tableFilter.applyToSupabaseQuery === 'function') {
-    query = tableFilter.applyToSupabaseQuery(query, [
-      'lokasi', 'nama_toko', 'tipe', 'penyewa', 'status', 'komoditi', 'cp'
-    ]);
+    query = tableFilter.applyToSupabaseQuery(query, []);
   }
 
   return query;
@@ -368,26 +325,7 @@ async function fetchTableData() {
 
   try {
     let dataQuery = _supabase.from(currentSourceTable).select('*');
-    
-    if (!globalSearchQuery) {
-      dataQuery = applySupabaseFilters(dataQuery);
-    } else {
-      const rawTerm = globalSearchQuery.trim();
-      const q = `%${rawTerm}%`;
-      const conditions = [
-        `lokasi.ilike.${q}`,
-        `nama_toko.ilike.${q}`,
-        `tipe.ilike.${q}`,
-        `penyewa.ilike.${q}`,
-        `status.ilike.${q}`,
-        `komoditi.ilike.${q}`,
-        `cp.ilike.${q}`
-      ];
-      if (!isNaN(rawTerm) && rawTerm !== '') {
-        conditions.push(`no.eq.${parseInt(rawTerm, 10)}`);
-      }
-      dataQuery = dataQuery.or(conditions.join(','));
-    }
+    dataQuery = applySupabaseFilters(dataQuery);
 
     if (sortConfig.column && sortConfig.direction) {
       dataQuery = dataQuery.order(sortConfig.column, { ascending: sortConfig.direction === 'asc' });
@@ -426,8 +364,9 @@ async function fetchTableData() {
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data tenant (${currentSourceTable === 'tenant_pbm' ? 'PBM' : 'PBC'}) tidak ditemukan.</td></tr>`;
+      fetchedData = [];
       updatePaginationUI();
-      updateFilterButtonStyles();
+      if (tableFilter) tableFilter.updateButtonStyles();
       return;
     }
 
@@ -445,7 +384,7 @@ async function fetchTableData() {
 
   } catch (err) {
     console.error(err);
-    tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-red-500 font-medium">Gagal memuat data dari Supabase.<br><span class="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">Error: ${err.message}</span></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-red-500 font-medium">Gagal memuat data dari Supabase.<br><span class="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">Error: ${escapeHtml(err.message)}</span></td></tr>`;
   }
 }
 
@@ -456,7 +395,7 @@ function renderTable() {
   if (fetchedData.length === 0) {
     tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ada data yang sesuai filter.</td></tr>`;
     updatePaginationUI();
-    updateFilterButtonStyles();
+    if (tableFilter) tableFilter.updateButtonStyles();
     return;
   }
 
@@ -506,7 +445,7 @@ function renderTable() {
   });
 
   updatePaginationUI();
-  updateFilterButtonStyles();
+  if (tableFilter) tableFilter.updateButtonStyles();
 }
 
 function showHistoryModal(no) {
@@ -563,30 +502,10 @@ function toggleFilterMenu(columnKey, event) {
   }
 }
 
-function closeFilterPopover() {
-  if (tableFilter) tableFilter.closePopover();
-}
-
-function renderFilterCheckboxes() {
-  if (tableFilter) tableFilter.renderCheckboxes();
-}
-
-function toggleSelectAllFilters(checked) {
-  if (tableFilter) tableFilter.toggleSelectAll(checked);
-}
-
-function clearFilterColumn() {
-  if (tableFilter) tableFilter.clearColumn();
-}
-
-function applyFilter() {
-  if (tableFilter) tableFilter.applyFilter();
-}
-
 function applySort(direction) {
   if (tableFilter) {
     sortConfig = { column: tableFilter.activeFilterColumn, direction };
-    closeFilterPopover();
+    tableFilter.closePopover();
     currentPage = 1;
     saveStateToSession();
     fetchTableData();

@@ -1,8 +1,8 @@
 /**
  * TableFilterManager
  * Reusable class for cascading column filters with dynamic popovers,
- * Excel-style tree filtering (collapsed by default across all levels),
- * and distinct level guide lines.
+ * Excel-style tree filtering, automatic sessionStorage persistence,
+ * button indicator styling, BO/site base query modification, and global HTML onclick binding.
  */
 class TableFilterManager {
   constructor(options) {
@@ -12,20 +12,35 @@ class TableFilterManager {
     this.dateColumns = new Set(options.dateColumns || ['date', 'created_at', 'updated_at']);
     this.numericColumns = new Set(options.numericColumns || ['no', 'in', 'out', 'balance']);
     this.jsonbColumns = new Set(options.jsonbColumns || ['validasi', 'update']);
+    this.localOnlyColumns = new Set(options.localOnlyColumns || []);
+    this.splitColumns = options.splitColumns || {};
+    this.searchColumns = options.searchColumns || [];
+    this.baseQueryModifier = options.baseQueryModifier || null;
     this.onFilterChange = options.onFilterChange;
-    
+    this.onAfterApply = options.onAfterApply;
+
+    // Konfigurasi Session Storage & Default Filter
+    this.storageKey = options.storageKey || null;
+    this.defaultFilters = options.defaultFilters || {};
+    this.buttonPrefix = options.buttonPrefix || 'btn-filter-';
+
     this.globalSearchQuery = options.globalSearchQuery || '';
     this.filterSelections = {};
     this.activeFilterColumn = null;
     this.draftFilterSelections = new Set();
     this.dbFilterOptions = {};
-    
+
     this.popoverEl = document.getElementById(options.popoverId || 'filterPopover');
     this.containerEl = document.getElementById(options.containerId || 'filterItemsList');
     this.searchInputEl = document.getElementById(options.searchInputId || 'filterSearchInput');
     this.selectAllCbEl = document.getElementById(options.selectAllId || 'selectAllCheckbox');
 
+    this.loadFromSession();
     this._bindEvents();
+
+    if (options.autoBindGlobals !== false) {
+      this.bindGlobalHelpers();
+    }
   }
 
   _bindEvents() {
@@ -37,6 +52,103 @@ class TableFilterManager {
     if (this.selectAllCbEl) {
       this.selectAllCbEl.onchange = (e) => this.toggleSelectAll(e.target.checked);
     }
+
+    // Tutup popover otomatis saat klik di luar area filter
+    if (!TableFilterManager._outsideClickBound) {
+      document.addEventListener('click', (e) => {
+        const activeInstance = TableFilterManager._activeInstance;
+        if (!activeInstance || !activeInstance.popoverEl) return;
+        if (
+          !activeInstance.popoverEl.classList.contains('hidden') &&
+          !activeInstance.popoverEl.contains(e.target) &&
+          !e.target.closest(`button[id^="${activeInstance.buttonPrefix}"]`)
+        ) {
+          activeInstance.closePopover();
+        }
+      });
+      TableFilterManager._outsideClickBound = true;
+    }
+  }
+
+  // Daftarkan fungsi standar ke window agar HTML onclick langsung bekerja tanpa wrapper di modul
+  bindGlobalHelpers() {
+    TableFilterManager._activeInstance = this;
+    window.closeFilterPopover = () => this.closePopover();
+    window.renderFilterCheckboxes = () => this.renderCheckboxes();
+    window.toggleSelectAllFilters = (checked) => this.toggleSelectAll(checked);
+    window.clearFilterColumn = () => this.clearColumn();
+    window.applyFilter = () => {
+      this.applyFilter();
+      if (typeof this.onAfterApply === 'function') this.onAfterApply();
+    };
+  }
+
+  // Muat state filter dari sessionStorage atau terapkan defaultFilters
+  loadFromSession() {
+    if (!this.storageKey) {
+      this._applyDefaultFilters();
+      return;
+    }
+
+    try {
+      const raw = sessionStorage.getItem(this.storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          this.filterSelections = {};
+          Object.keys(parsed).forEach(key => {
+            if (Array.isArray(parsed[key]) && parsed[key].length > 0) {
+              this.filterSelections[key] = new Set(parsed[key]);
+            }
+          });
+          return;
+        }
+      }
+    } catch {
+      // Abaikan jika JSON rusak dan gunakan default
+    }
+
+    this._applyDefaultFilters();
+  }
+
+  _applyDefaultFilters() {
+    this.filterSelections = {};
+    Object.keys(this.defaultFilters).forEach(key => {
+      const vals = this.defaultFilters[key];
+      if (Array.isArray(vals) && vals.length > 0) {
+        this.filterSelections[key] = new Set(vals);
+      }
+    });
+  }
+
+  // Simpan state filter aktif ke sessionStorage
+  saveToSession() {
+    if (!this.storageKey) return;
+    const serializable = {};
+    Object.keys(this.filterSelections).forEach(key => {
+      if (this.filterSelections[key] && this.filterSelections[key].size > 0) {
+        serializable[key] = Array.from(this.filterSelections[key]);
+      }
+    });
+    sessionStorage.setItem(this.storageKey, JSON.stringify(serializable));
+  }
+
+  // Perbarui gaya ikon tombol filter di header tabel secara otomatis
+  updateButtonStyles() {
+    this.allColumns.forEach(col => {
+      const btn = document.getElementById(`${this.buttonPrefix}${col}`);
+      if (!btn) return;
+
+      const isActive = this.filterSelections[col] && this.filterSelections[col].size > 0;
+
+      if (isActive) {
+        btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] transition-transform duration-150 scale-120 inline-block";
+        btn.innerHTML = `<svg class="w-2.5 h-2.5" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
+      } else {
+        btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] transition-transform duration-150 scale-100 inline-block";
+        btn.innerHTML = `<svg class="w-2.5 h-2.5" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
+      }
+    });
   }
 
   // Ekstrak nilai pertama (LIFO) jika kolom bertipe JSONB array
@@ -53,13 +165,27 @@ class TableFilterManager {
           if (Array.isArray(parsed)) {
             return parsed[0] !== undefined && parsed[0] !== null && parsed[0] !== '' ? String(parsed[0]) : '-';
           }
-        } catch (e) {
+        } catch {
           return rawVal;
         }
       }
     }
 
     return String(rawVal);
+  }
+
+  // Ekstrak array nilai (memecah multi-value jika kolom terdaftar di splitColumns)
+  _extractValuesArray(rawVal, colKey) {
+    const val = this._extractValue(rawVal, colKey);
+    if (val === '-') return ['-'];
+
+    const delimiter = this.splitColumns[colKey];
+    if (delimiter) {
+      const parts = val.split(delimiter).map(s => s.trim()).filter(s => s !== '');
+      return parts.length > 0 ? parts : ['-'];
+    }
+
+    return [val];
   }
 
   _applySingleFilter(query, colKey, selectedSet) {
@@ -70,8 +196,20 @@ class TableFilterManager {
     const nonBlankValues = selectedArray.filter(v => v !== '-');
     const isNumeric = this.numericColumns.has(colKey);
     const isJsonb = this.jsonbColumns.has(colKey);
+    const delimiter = this.splitColumns[colKey];
 
-    // Penanganan khusus kolom JSONB (cek elemen indeks ke-0 / LIFO)
+    if (delimiter) {
+      const conditions = [];
+      if (hasBlank) {
+        conditions.push(`${colKey}.is.null`);
+        conditions.push(`${colKey}.eq.""`);
+      }
+      nonBlankValues.forEach(v => {
+        conditions.push(`${colKey}.ilike.%${v}%`);
+      });
+      return conditions.length > 0 ? query.or(conditions.join(',')) : query;
+    }
+
     if (isJsonb) {
       const targetCol = `${colKey}->>0`;
       const conditions = [];
@@ -92,20 +230,14 @@ class TableFilterManager {
     }
 
     if (hasBlank && nonBlankValues.length === 0) {
-      if (isNumeric) {
-        return query.is(colKey, null);
-      } else {
-        return query.or(`${colKey}.is.null,${colKey}.eq.`);
-      }
+      return isNumeric ? query.is(colKey, null) : query.or(`${colKey}.is.null,${colKey}.eq.`);
     }
 
     if (hasBlank && nonBlankValues.length > 0) {
       const formattedNonBlank = nonBlankValues.map(v => `${v}`).join(',');
-      if (isNumeric) {
-        return query.or(`${colKey}.in.(${formattedNonBlank}),${colKey}.is.null`);
-      } else {
-        return query.or(`${colKey}.in.(${formattedNonBlank}),${colKey}.is.null,${colKey}.eq.`);
-      }
+      return isNumeric
+        ? query.or(`${colKey}.in.(${formattedNonBlank}),${colKey}.is.null`)
+        : query.or(`${colKey}.in.(${formattedNonBlank}),${colKey}.is.null,${colKey}.eq.`);
     }
 
     if (!hasBlank && nonBlankValues.length > 0) {
@@ -115,9 +247,10 @@ class TableFilterManager {
     return query;
   }
 
-  applyToSupabaseQuery(query, searchColumns = []) {
-    if (this.globalSearchQuery && searchColumns.length > 0) {
-      const orConditions = searchColumns.map(col => `${col}.ilike.%${this.globalSearchQuery}%`).join(',');
+  applyToSupabaseQuery(query, searchColumnsOverride = null) {
+    const colsToSearch = searchColumnsOverride || this.searchColumns;
+    if (this.globalSearchQuery && colsToSearch.length > 0) {
+      const orConditions = colsToSearch.map(col => `${col}.ilike.%${this.globalSearchQuery}%`).join(',');
       query = query.or(orConditions);
     }
 
@@ -129,6 +262,7 @@ class TableFilterManager {
 
   toggleMenu(columnKey, event, fallbackData = []) {
     if (event) event.stopPropagation();
+    TableFilterManager._activeInstance = this;
 
     if (this.activeFilterColumn === columnKey && !this.popoverEl.classList.contains('hidden')) {
       this.closePopover();
@@ -147,11 +281,55 @@ class TableFilterManager {
     if (this.searchInputEl) this.searchInputEl.value = '';
     this.popoverEl.classList.remove('hidden');
 
+    const isNumeric = this.numericColumns.has(columnKey);
+    const sortFn = (a, b) => {
+      if (a === '-') return 1;
+      if (b === '-') return -1;
+      if (isNumeric) {
+        const numA = Number(a);
+        const numB = Number(b);
+        if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
+      }
+      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    };
+
+    const hasActiveData = Array.isArray(fallbackData) && fallbackData.length > 0;
+    const activeSelections = this.filterSelections[columnKey] ? Array.from(this.filterSelections[columnKey]) : [];
+    const isColumnFiltered = activeSelections.length > 0;
+
+    // Jika kolom hanya diproses lokal, gunakan fallbackData + pilihan aktif
+    if (this.localOnlyColumns.has(columnKey)) {
+      const localVals = hasActiveData
+        ? fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey))
+        : [];
+      const mergedOptions = new Set([...localVals, ...activeSelections]);
+      this.dbFilterOptions[columnKey] = Array.from(mergedOptions).sort(sortFn);
+      this._updateDrafts();
+      return;
+    }
+
+    // Jika kolom ini belum difilter dan data aktif tidak terpotong pagination (< 200),
+    // gunakan langsung data aktif; jika sudah difilter atau data besar, ambil seluruh opsi lain dari database
+    if (!isColumnFiltered && hasActiveData && fallbackData.length < 200) {
+      const localVals = fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey));
+      this.dbFilterOptions[columnKey] = Array.from(new Set(localVals)).sort(sortFn);
+      this._updateDrafts();
+      return;
+    }
+
+    if (this.containerEl) {
+      this.containerEl.innerHTML = `<div class="p-2 text-center text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">Memuat opsi...</div>`;
+    }
+
+    // Ambil seluruh nilai unik dari database sesuai hak akses BO & filter kolom lain (kecuali kolom ini sendiri)
     let query = this.supabaseClient.from(this.tableName).select(columnKey);
 
-    if (this.globalSearchQuery !== '') {
-      const searchCols = ['user', 'item', 'note', 'trx_code', 'project'];
-      const orConditions = searchCols.map(col => `${col}.ilike.%${this.globalSearchQuery}%`).join(',');
+    if (typeof this.baseQueryModifier === 'function') {
+      query = this.baseQueryModifier(query);
+    }
+
+    if (this.globalSearchQuery !== '' && this.searchColumns.length > 0) {
+      const orConditions = this.searchColumns.map(col => `${col}.ilike.%${this.globalSearchQuery}%`).join(',');
       query = query.or(orConditions);
     }
 
@@ -160,34 +338,23 @@ class TableFilterManager {
       query = this._applySingleFilter(query, key, this.filterSelections[key]);
     }
 
-    const isNumeric = this.numericColumns.has(columnKey);
-    const sortFn = (a, b) => {
-      if (a === '-') return 1;
-      if (b === '-') return -1;
-      
-      if (isNumeric) {
-        const numA = Number(a);
-        const numB = Number(b);
-        if (!isNaN(numA) && !isNaN(numB)) {
-          return numA - numB;
-        }
-      }
-      
-      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-    };
-
     query.then(({ data, error }) => {
       if (!error && data) {
-        const vals = data.map(r => this._extractValue(r[columnKey], columnKey));
-        this.dbFilterOptions[columnKey] = Array.from(new Set(vals)).sort(sortFn);
+        const vals = data.flatMap(r => this._extractValuesArray(r[columnKey], columnKey));
+        const mergedOptions = new Set([...vals, ...activeSelections]);
+        this.dbFilterOptions[columnKey] = Array.from(mergedOptions).sort(sortFn);
       } else {
-        const fallback = fallbackData.map(r => this._extractValue(r[columnKey], columnKey));
-        this.dbFilterOptions[columnKey] = Array.from(new Set(fallback)).sort(sortFn);
+        const localVals = hasActiveData
+          ? fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey))
+          : [];
+        this.dbFilterOptions[columnKey] = Array.from(new Set([...localVals, ...activeSelections])).sort(sortFn);
       }
       this._updateDrafts();
     }).catch(() => {
-      const fallback = fallbackData.map(r => this._extractValue(r[columnKey], columnKey));
-      this.dbFilterOptions[columnKey] = Array.from(new Set(fallback)).sort(sortFn);
+      const localVals = hasActiveData
+        ? fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey))
+        : [];
+      this.dbFilterOptions[columnKey] = Array.from(new Set([...localVals, ...activeSelections])).sort(sortFn);
       this._updateDrafts();
     });
   }
@@ -220,11 +387,11 @@ class TableFilterManager {
       const monthIdx = d.getMonth();
       const dayVal = String(d.getDate());
 
-      const yearMatch = yearStr.includes(searchVal);
-      const monthMatch = monthNames[monthIdx].includes(searchVal) || monthNamesEn[monthIdx].includes(searchVal);
-      const dateMatch = val.toLowerCase().includes(searchVal) || dayVal.includes(searchVal);
-
-      return yearMatch || monthMatch || dateMatch;
+      return yearStr.includes(searchVal) ||
+        monthNames[monthIdx].includes(searchVal) ||
+        monthNamesEn[monthIdx].includes(searchVal) ||
+        val.toLowerCase().includes(searchVal) ||
+        dayVal.includes(searchVal);
     });
   }
 
@@ -233,9 +400,7 @@ class TableFilterManager {
     this.containerEl.innerHTML = '';
 
     const uniqueValues = this.dbFilterOptions[this.activeFilterColumn] || [];
-    const isDateCol = this.dateColumns.has(this.activeFilterColumn);
-
-    if (isDateCol) {
+    if (this.dateColumns.has(this.activeFilterColumn)) {
       this._renderDateTree(uniqueValues);
     } else {
       this._renderFlatCheckboxes(uniqueValues);
@@ -250,15 +415,13 @@ class TableFilterManager {
     uniqueValues.forEach(val => {
       if (searchVal && !val.toLowerCase().includes(searchVal)) return;
 
-      const isChecked = this.draftFilterSelections.has(val);
-
       const label = document.createElement('label');
       label.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-1 rounded cursor-pointer truncate';
 
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.value = val;
-      checkbox.checked = isChecked;
+      checkbox.checked = this.draftFilterSelections.has(val);
       checkbox.className = 'filter-cb';
 
       checkbox.onchange = (e) => {
@@ -345,7 +508,6 @@ class TableFilterManager {
 
       const yearToggle = document.createElement('span');
       yearToggle.className = 'text-[9px] text-[#5f6368] transition-transform inline-block w-3 text-center';
-      
       const isYearExpanded = !!searchVal;
       yearToggle.innerText = isYearExpanded ? '▼' : '▶';
 
@@ -494,16 +656,8 @@ class TableFilterManager {
       const monthCb = groupEl.querySelector('.month-cb');
 
       if (monthCb) {
-        if (checkedCount === dates.length) {
-          monthCb.checked = true;
-          monthCb.indeterminate = false;
-        } else if (checkedCount > 0) {
-          monthCb.checked = false;
-          monthCb.indeterminate = true;
-        } else {
-          monthCb.checked = false;
-          monthCb.indeterminate = false;
-        }
+        monthCb.checked = checkedCount === dates.length;
+        monthCb.indeterminate = checkedCount > 0 && checkedCount < dates.length;
       }
     });
 
@@ -515,21 +669,12 @@ class TableFilterManager {
       const yearCb = yearDiv.querySelector('.year-cb');
 
       if (yearCb) {
-        if (checkedCount === dates.length) {
-          yearCb.checked = true;
-          yearCb.indeterminate = false;
-        } else if (checkedCount > 0) {
-          yearCb.checked = false;
-          yearCb.indeterminate = true;
-        } else {
-          yearCb.checked = false;
-          yearCb.indeterminate = false;
-        }
+        yearCb.checked = checkedCount === dates.length;
+        yearCb.indeterminate = checkedCount > 0 && checkedCount < dates.length;
       }
     });
 
-    const allLeafCbs = this.containerEl.querySelectorAll('.date-leaf-cb');
-    allLeafCbs.forEach(cb => {
+    this.containerEl.querySelectorAll('.date-leaf-cb').forEach(cb => {
       cb.checked = this.draftFilterSelections.has(cb.value);
     });
 
@@ -547,30 +692,16 @@ class TableFilterManager {
     }
 
     const checkedCount = filteredValues.filter(val => this.draftFilterSelections.has(val)).length;
-
-    if (checkedCount === filteredValues.length) {
-      this.selectAllCbEl.checked = true;
-      this.selectAllCbEl.indeterminate = false;
-    } else if (checkedCount > 0) {
-      this.selectAllCbEl.checked = false;
-      this.selectAllCbEl.indeterminate = true;
-    } else {
-      this.selectAllCbEl.checked = false;
-      this.selectAllCbEl.indeterminate = false;
-    }
+    this.selectAllCbEl.checked = checkedCount === filteredValues.length;
+    this.selectAllCbEl.indeterminate = checkedCount > 0 && checkedCount < filteredValues.length;
   }
 
   toggleSelectAll(checked) {
     const targetValues = this._getFilteredValues();
-
     targetValues.forEach(val => {
-      if (checked) {
-        this.draftFilterSelections.add(val);
-      } else {
-        this.draftFilterSelections.delete(val);
-      }
+      if (checked) this.draftFilterSelections.add(val);
+      else this.draftFilterSelections.delete(val);
     });
-
     this.renderCheckboxes();
   }
 
@@ -578,6 +709,8 @@ class TableFilterManager {
     delete this.filterSelections[this.activeFilterColumn];
     this.draftFilterSelections = new Set(this.dbFilterOptions[this.activeFilterColumn] || []);
     if (this.searchInputEl) this.searchInputEl.value = '';
+    this.saveToSession();
+    this.updateButtonStyles();
     this.renderCheckboxes();
     if (typeof this.onFilterChange === 'function') this.onFilterChange();
   }
@@ -589,6 +722,8 @@ class TableFilterManager {
     } else {
       this.filterSelections[this.activeFilterColumn] = new Set(this.draftFilterSelections);
     }
+    this.saveToSession();
+    this.updateButtonStyles();
     this.closePopover();
     if (typeof this.onFilterChange === 'function') this.onFilterChange();
   }
@@ -598,3 +733,6 @@ class TableFilterManager {
     this.activeFilterColumn = null;
   }
 }
+
+TableFilterManager._outsideClickBound = false;
+TableFilterManager._activeInstance = null;

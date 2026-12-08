@@ -184,14 +184,12 @@ function renderHamburgerMenuContent() {
 
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';
-  const qDouble = String.fromCharCode(34);
-  const qSingle = String.fromCharCode(39);
   return String(str)
-    .split('&').join('&')
-    .split('<').join('<')
-    .split('>').join('>')
-    .split(qDouble).join('"')
-    .split(qSingle).join('');
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"')
+    .replace(/'/g, '');
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -204,21 +202,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Ambil BO pengguna terlebih dahulu sebelum inisialisasi filter & fetch data
   await loadUserBoFromSupabase();
 
-  // Inisialisasi TableFilterManager
+  // Inisialisasi TableFilterManager terpusat
   tableFilter = new TableFilterManager({
     tableName: 'hse',
     supabaseClient: _supabase,
     columns: ['no', 'bo', 'kategori', 'lokasi', 'kondisi', 'spek', 'update', 'dokumentasi'],
+    searchColumns: ['bo', 'lokasi', 'kondisi', 'kategori', 'spek', 'dokumentasi'],
     numericColumns: ['no'],
     dateColumns: [],
-    popoverId: 'filterPopover',
-    containerId: 'filterItemsList',
-    searchInputId: 'filterSearchInput',
-    selectAllId: 'selectAllCheckbox',
+    jsonbColumns: [],
+    baseQueryModifier: (q) => applyUserBoFilter(q),
     onFilterChange: () => {
       currentPage = 1;
       fetchTableData();
-    }
+    },
+    onAfterApply: () => updateFilterUI()
   });
 
   fetchTableData();
@@ -243,11 +241,6 @@ document.addEventListener('click', (e) => {
 
   if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
     dropdown.classList.add('hidden');
-  }
-
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.contains(e.target) && !e.target.closest('.filter-icon-btn')) {
-    if (tableFilter) tableFilter.closePopover();
   }
 });
 
@@ -310,7 +303,7 @@ async function fetchTableData() {
 
     let countQuery = _supabase.from('hse').select('*', { count: 'exact', head: true });
     countQuery = applyUserBoFilter(countQuery);
-    countQuery = tableFilter.applyToSupabaseQuery(countQuery, ['bo', 'lokasi', 'kondisi', 'kategori', 'spek', 'dokumentasi']);
+    countQuery = tableFilter.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
     if (countErr) throw countErr;
@@ -320,6 +313,7 @@ async function fetchTableData() {
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data HSE tidak ditemukan.</td></tr>`;
+      fetchedData = [];
       updatePaginationUI();
       updateFilterUI();
       return;
@@ -333,7 +327,7 @@ async function fetchTableData() {
 
     let dataQuery = _supabase.from('hse').select('*');
     dataQuery = applyUserBoFilter(dataQuery);
-    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery, ['bo', 'lokasi', 'kondisi', 'kategori', 'spek', 'dokumentasi']);
+    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery);
 
     if (currentSort.column) {
       dataQuery = dataQuery.order(currentSort.column, { ascending: currentSort.ascending });
@@ -704,7 +698,7 @@ async function exportCSV() {
   try {
     let query = _supabase.from('hse').select('*').order('no', { ascending: true });
     query = applyUserBoFilter(query);
-    query = tableFilter.applyToSupabaseQuery(query, ['bo', 'lokasi', 'kondisi', 'kategori', 'spek', 'dokumentasi']);
+    query = tableFilter.applyToSupabaseQuery(query);
 
     const { data, error } = await query;
     if (error) throw error;

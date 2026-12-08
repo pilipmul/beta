@@ -137,58 +137,12 @@ function applyBoAccessFilter(query) {
   return query.eq('site', '__UNAUTHORIZED__');
 }
 
-function applyBoFilterToHeaderDropdown(filterInstance) {
-  if (!filterInstance) return;
-
-  const methodNames = ['openFilter', 'openPopover', 'loadColumnOptions', 'fetchUniqueValues'];
-  methodNames.forEach(method => {
-    if (typeof filterInstance[method] === 'function') {
-      const originalMethod = filterInstance[method].bind(filterInstance);
-      filterInstance[method] = async function (...args) {
-        const res = await originalMethod(...args);
-        if (filterInstance.dbFilterOptions && Array.isArray(filterInstance.dbFilterOptions['site'])) {
-          filterInstance.dbFilterOptions['site'] = filterInstance.dbFilterOptions['site'].filter(val =>
-            isSiteAllowed(val)
-          );
-        }
-        renderCleanSiteCheckboxDOM();
-        return res;
-      };
-    }
-  });
-
-  const container = document.getElementById('filterItemsList');
-  if (container) {
-    const observer = new MutationObserver(() => {
-      if (filterInstance.activeFilterColumn === 'site') {
-        renderCleanSiteCheckboxDOM();
-      }
-    });
-    observer.observe(container, { childList: true, subtree: true });
-  }
-}
-
-function renderCleanSiteCheckboxDOM() {
-  const container = document.getElementById('filterItemsList');
-  if (!container) return;
-
-  container.querySelectorAll('label, div').forEach(item => {
-    const cb = item.querySelector('input[type="checkbox"]');
-    if (cb && cb.id !== 'selectAllCheckbox') {
-      const val = cb.value || item.textContent.trim();
-      if (val && !isSiteAllowed(val)) {
-        item.remove();
-      }
-    }
-  });
-}
-
 function toggleHamburgerMenu(e) {
   if (e) e.stopPropagation();
-  
+
   const dropdown = document.getElementById('customDropdownMenu');
   const container = document.getElementById('custom-hamburger-content');
-  
+
   if (!dropdown) return;
 
   if (container && (!container.innerHTML || container.innerHTML.trim() === '')) {
@@ -254,25 +208,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   renderHamburgerMenuContent();
 
-  // Inisialisasi TableFilterManager
+  // Inisialisasi TableFilterManager terpusat
   tableFilter = new TableFilterManager({
     tableName: 'assets',
     supabaseClient: _supabase,
     columns: ['no', 'aset', 'site', 'lokasi', 'pic', 'kondisi', 'id', 'note'],
+    searchColumns: ['aset', 'site', 'lokasi', 'pic', 'kondisi', 'id', 'note'],
     numericColumns: ['no'],
     dateColumns: [],
-    popoverId: 'filterPopover',
-    containerId: 'filterItemsList',
-    searchInputId: 'filterSearchInput',
-    selectAllId: 'selectAllCheckbox',
     onFilterChange: () => {
       currentPage = 1;
       fetchTableData();
-    }
+    },
+    onAfterApply: () => updateFilterUI()
   });
-
-  // Sembunyikan opsi site yang tidak sesuai BO pada filter header
-  applyBoFilterToHeaderDropdown(tableFilter);
 
   fetchTableData();
   if (canWriteAssets()) {
@@ -301,11 +250,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 document.addEventListener('click', (e) => {
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.contains(e.target) && !e.target.closest('.filter-icon-btn')) {
-    tableFilter.closePopover();
-  }
-
   if (!e.target.closest('#inputPic') && !e.target.closest('#picSuggestList')) {
     const suggestList = document.getElementById('picSuggestList');
     if (suggestList) suggestList.classList.add('hidden');
@@ -467,7 +411,7 @@ async function preloadSuggestions() {
 function handlePicSuggest() {
   const inputVal = document.getElementById('inputPic').value.trim().toLowerCase();
   const listEl = document.getElementById('picSuggestList');
-  
+
   if (!inputVal) {
     listEl.classList.add('hidden');
     listEl.innerHTML = '';
@@ -497,7 +441,7 @@ function handlePicSuggest() {
 
 async function uploadPhotoFile(file) {
   if (!file) return null;
-  
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);
@@ -585,7 +529,7 @@ async function fetchTableData() {
   try {
     let countQuery = _supabase.from('assets').select('*', { count: 'exact', head: true });
     countQuery = applyBoAccessFilter(countQuery);
-    countQuery = tableFilter.applyToSupabaseQuery(countQuery, ['aset', 'site', 'lokasi', 'pic', 'kondisi', 'id', 'note']);
+    countQuery = tableFilter.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
     if (countErr) throw countErr;
@@ -597,6 +541,7 @@ async function fetchTableData() {
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ditemukan aset yang sesuai.</td></tr>`;
+      fetchedData = [];
       updatePaginationUI();
       updateFilterUI();
       return;
@@ -610,7 +555,7 @@ async function fetchTableData() {
 
     let dataQuery = _supabase.from('assets').select('*');
     dataQuery = applyBoAccessFilter(dataQuery);
-    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery, ['aset', 'site', 'lokasi', 'pic', 'kondisi', 'id', 'note']);
+    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery);
 
     if (currentSort.column) {
       dataQuery = dataQuery.order(currentSort.column, { ascending: currentSort.ascending });
@@ -682,7 +627,7 @@ function renderTable() {
 
 function updatePaginationUI() {
   const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  
+
   const startRow = totalRows === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const endRow = Math.min(currentPage * PAGE_SIZE, totalRows);
 
@@ -844,7 +789,7 @@ async function getNextAssetNo() {
     .limit(1);
 
   if (error) throw error;
-  
+
   if (data && data.length > 0 && data[0].no) {
     return Number(data[0].no) + 1;
   }
@@ -910,7 +855,7 @@ async function saveData(e) {
     }
 
     closeModal();
-    if (tableFilter) tableFilter.dbFilterOptions = {}; 
+    if (tableFilter) tableFilter.dbFilterOptions = {};
     await fetchTableData();
 
   } catch (err) {
@@ -941,7 +886,7 @@ async function deleteDataInModal() {
     if (error) throw error;
 
     closeModal();
-    if (tableFilter) tableFilter.dbFilterOptions = {}; 
+    if (tableFilter) tableFilter.dbFilterOptions = {};
     await fetchTableData();
 
   } catch (err) {
@@ -951,7 +896,7 @@ async function deleteDataInModal() {
 
 async function openExportModal() {
   const modal = document.getElementById('exportModal');
-  
+
   try {
     let query = _supabase
       .from('assets')
@@ -994,7 +939,7 @@ function renderExportSiteCheckboxes(siteList = null) {
 
     const label = document.createElement('label');
     label.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-1 rounded cursor-pointer truncate';
-    
+
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.value = site;
@@ -1059,7 +1004,7 @@ async function processExportCSV() {
       .in('site', allowedSelectedSites);
 
     query = applyBoAccessFilter(query);
-    query = tableFilter.applyToSupabaseQuery(query, ['aset', 'site', 'lokasi', 'pic', 'kondisi', 'id', 'note']);
+    query = tableFilter.applyToSupabaseQuery(query);
 
     const { data, error } = await query;
 

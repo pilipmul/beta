@@ -53,6 +53,10 @@ function initTableFilter() {
     supabaseClient: _supabase,
     columns: ['Tanggal', 'Type', 'Sumber', 'Case', 'PIC', 'Update', 'Target', 'Status'],
     dateColumns: ['Tanggal', 'tanggal'],
+    numericColumns: [],
+    jsonbColumns: [],
+    splitColumns: { PIC: ',' },
+    storageKey: 'rkm_filterSelections',
     globalSearchQuery: globalSearchQuery,
     onFilterChange: () => {
       currentPage = 1;
@@ -60,35 +64,12 @@ function initTableFilter() {
       processAndRenderData();
     }
   });
-
-  // Restore saved filter selections
-  try {
-    const savedFilters = JSON.parse(sessionStorage.getItem('rkm_filterSelections'));
-    if (savedFilters && typeof savedFilters === 'object') {
-      Object.keys(savedFilters).forEach(key => {
-        if (Array.isArray(savedFilters[key])) {
-          tableFilter.filterSelections[key] = new Set(savedFilters[key]);
-        }
-      });
-    }
-  } catch {
-    tableFilter.filterSelections = {};
-  }
 }
 
 function saveStateToSession() {
-  sessionStorage.setItem('rkm_globalSearchQuery', globalSearchQuery);
+  sessionStorage.setItem('rkm_globalSearchQuery', tableFilter ? tableFilter.globalSearchQuery : globalSearchQuery);
   sessionStorage.setItem('rkm_sortConfig', JSON.stringify(sortConfig));
-
-  if (tableFilter) {
-    const serializableFilters = {};
-    Object.keys(tableFilter.filterSelections).forEach(key => {
-      if (tableFilter.filterSelections[key] && tableFilter.filterSelections[key].size > 0) {
-        serializableFilters[key] = Array.from(tableFilter.filterSelections[key]);
-      }
-    });
-    sessionStorage.setItem('rkm_filterSelections', JSON.stringify(serializableFilters));
-  }
+  if (tableFilter) tableFilter.saveToSession();
 }
 
 function toggleHamburgerMenu(e) {
@@ -195,11 +176,6 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 document.addEventListener('click', (e) => {
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[onclick*="toggleFilterMenu"]')) {
-    closeFilterPopover();
-  }
-
   const dropdown = document.getElementById('customDropdownMenu');
   const btn = document.getElementById('hamburgerBtn');
   if (dropdown && !dropdown.classList.contains('hidden')) {
@@ -294,7 +270,7 @@ function processAndRenderData() {
     });
   }
 
-  // Column filter selections using TableFilterManager state
+  // Column filter selections using TableFilterManager state (ceklis akumulasi / OR)
   if (tableFilter) {
     const filters = tableFilter.filterSelections;
     for (const colKey in filters) {
@@ -303,10 +279,8 @@ function processAndRenderData() {
         result = result.filter(item => {
           const val = item[colKey] !== null && item[colKey] !== undefined && item[colKey] !== '' ? String(item[colKey]) : '-';
           if (colKey === 'PIC') {
-            return Array.from(selectedSet).some(selectedPic => {
-              if (selectedPic === '-') return !item.PIC;
-              return val.toLowerCase().includes(selectedPic.toLowerCase());
-            });
+            const rowPics = val === '-' ? ['-'] : val.split(',').map(p => p.trim()).filter(Boolean);
+            return Array.from(selectedSet).some(selectedPic => rowPics.includes(selectedPic));
           }
           return selectedSet.has(val);
         });
@@ -349,7 +323,7 @@ async function fetchTableData() {
     processAndRenderData();
 
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-red-500 py-8">Gagal memuat data: ${err.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-red-500 py-8">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
@@ -360,7 +334,7 @@ function renderTablePage() {
   if (filteredData.length === 0) {
     tbody.innerHTML = `<tr><td colspan="8" class="text-center text-[#5f6368] dark:text-[#9aa0a6] py-6">Tidak ada data yang sesuai pencarian/filter.</td></tr>`;
     updatePaginationUI();
-    updateFilterButtonStyles();
+    if (tableFilter) tableFilter.updateButtonStyles();
     return;
   }
 
@@ -376,7 +350,7 @@ function renderTablePage() {
   });
 
   updatePaginationUI();
-  updateFilterButtonStyles();
+  if (tableFilter) tableFilter.updateButtonStyles();
 }
 
 function createRowElement(item) {
@@ -450,60 +424,20 @@ function updateSingleRowInDOM(updatedItem) {
   }
 }
 
-// INTEGRASI DELEGASI FILTER TERUSAN KE TABLE FILTER MANAGER
 function toggleFilterMenu(columnKey, event) {
   if (tableFilter) {
     tableFilter.toggleMenu(columnKey, event, allMasterData);
   }
 }
 
-function closeFilterPopover() {
-  if (tableFilter) tableFilter.closePopover();
-}
-
-function renderFilterCheckboxes() {
-  if (tableFilter) tableFilter.renderCheckboxes();
-}
-
-function toggleSelectAllFilters(checked) {
-  if (tableFilter) tableFilter.toggleSelectAll(checked);
-}
-
-function clearFilterColumn() {
-  if (tableFilter) tableFilter.clearColumn();
-}
-
-function applyFilter() {
-  if (tableFilter) tableFilter.applyFilter();
-}
-
 function applySort(direction) {
   if (tableFilter) {
     sortConfig = { column: tableFilter.activeFilterColumn, direction };
-    closeFilterPopover();
+    tableFilter.closePopover();
     currentPage = 1;
     saveStateToSession();
     processAndRenderData();
   }
-}
-
-function updateFilterButtonStyles() {
-  const allColumns = ['Tanggal', 'Type', 'Sumber', 'Case', 'PIC', 'Update', 'Target', 'Status'];
-
-  allColumns.forEach(col => {
-    const btn = document.getElementById(`btn-filter-${col}`);
-    if (!btn) return;
-
-    const isActive = tableFilter && tableFilter.filterSelections[col] && tableFilter.filterSelections[col].size > 0;
-
-    if (isActive) {
-      btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] cursor-pointer transition-transform duration-150 scale-140 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-    } else {
-      btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white cursor-pointer transition-transform duration-150 scale-100 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-    }
-  });
 }
 
 function updatePaginationUI() {

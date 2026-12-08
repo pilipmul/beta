@@ -42,34 +42,17 @@ const tableFilter = new TableFilterManager({
   tableName: 'event',
   supabaseClient: _supabase,
   columns: ['id', 'timestamp', 'logged_by', 'location', 'category', 'priority', 'subject', 'status'],
+  searchColumns: ['logged_by', 'location', 'category', 'subject', 'details', 'action_taken'],
+  storageKey: 'event_filterSelections',
+  defaultFilters: { status: ['Open', 'In Progress'] },
   globalSearchQuery: globalSearchQuery,
-  popoverId: 'filterPopover',
-  containerId: 'filterItemsList',
-  searchInputId: 'filterSearchInput',
-  selectAllId: 'selectAllCheckbox',
   onFilterChange: () => {
     currentPage = 1;
     saveStateToSession();
     fetchTableData();
-  }
+  },
+  onAfterApply: () => renderHamburgerMenu()
 });
-
-try {
-  const savedFilters = JSON.parse(sessionStorage.getItem('event_filterSelections'));
-  if (savedFilters && typeof savedFilters === 'object' && Object.keys(savedFilters).length > 0) {
-    Object.keys(savedFilters).forEach(key => {
-      if (Array.isArray(savedFilters[key])) {
-        tableFilter.filterSelections[key] = new Set(savedFilters[key]);
-      }
-    });
-  } else {
-    tableFilter.filterSelections['status'] = new Set(['Open', 'In Progress']);
-  }
-} catch {
-  tableFilter.filterSelections = {
-    status: new Set(['Open', 'In Progress'])
-  };
-}
 
 function getUserData() {
   try {
@@ -227,14 +210,7 @@ function saveStateToSession() {
   sessionStorage.setItem('event_activeBo', getActiveBo());
   sessionStorage.setItem('event_globalSearchQuery', tableFilter.globalSearchQuery);
   sessionStorage.setItem('event_sortConfig', JSON.stringify(sortConfig));
-
-  const serializableFilters = {};
-  Object.keys(tableFilter.filterSelections).forEach(key => {
-    if (tableFilter.filterSelections[key] && tableFilter.filterSelections[key].size > 0) {
-      serializableFilters[key] = Array.from(tableFilter.filterSelections[key]);
-    }
-  });
-  sessionStorage.setItem('event_filterSelections', JSON.stringify(serializableFilters));
+  tableFilter.saveToSession();
 }
 
 function toggleConnDropdown(e) {
@@ -296,7 +272,7 @@ function toggleShowAllStatuses() {
   } else {
     delete tableFilter.filterSelections['status'];
   }
-  
+
   currentPage = 1;
   saveStateToSession();
   renderHamburgerMenu();
@@ -506,11 +482,6 @@ document.addEventListener('click', (e) => {
   if (picWrapper && picMenu && !picMenu.classList.contains('hidden') && !picWrapper.contains(e.target)) {
     picMenu.classList.add('hidden');
   }
-
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[id^="btn-filter-"]')) {
-    tableFilter.closePopover();
-  }
 });
 
 function handleRealtimeUpdate(newRow) {
@@ -556,25 +527,6 @@ function clearGlobalSearch() {
   fetchTableData();
 }
 
-function updateFilterButtonStyles() {
-  const allColumns = ['id', 'timestamp', 'logged_by', 'location', 'category', 'priority', 'subject', 'status'];
-
-  allColumns.forEach(col => {
-    const btn = document.getElementById(`btn-filter-${col}`);
-    if (!btn) return;
-
-    const isActive = tableFilter.filterSelections[col] && tableFilter.filterSelections[col].size > 0;
-
-    if (isActive) {
-      btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] transition-transform duration-150 scale-120 inline-block";
-      btn.innerHTML = `<svg class="w-2.5 h-2.5" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-    } else {
-      btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] transition-transform duration-150 scale-100 inline-block";
-      btn.innerHTML = `<svg class="w-2.5 h-2.5" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-    }
-  });
-}
-
 async function fetchTableData() {
   const tbody = document.getElementById('eventTableBody');
   const cardContainer = document.getElementById('mobileCardContainer');
@@ -586,7 +538,7 @@ async function fetchTableData() {
     let countQuery = _supabase.from('event').select('*', { count: 'exact', head: true });
     countQuery = applyBoFilter(countQuery);
     countQuery = applyDivisionOrPicFilter(countQuery, currentUserSession.division);
-    countQuery = tableFilter.applyToSupabaseQuery(countQuery, ['logged_by', 'location', 'category', 'subject', 'details', 'action_taken']);
+    countQuery = tableFilter.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
     if (countErr) throw countErr;
@@ -598,7 +550,7 @@ async function fetchTableData() {
       if (cardContainer) cardContainer.innerHTML = `<div class="p-4 text-center text-[#5f6368] dark:text-[#9aa0a6] text-xs">Tidak ada data entry ditemukan.</div>`;
       fetchedData = [];
       updatePaginationUI();
-      updateFilterButtonStyles();
+      tableFilter.updateButtonStyles();
       return;
     }
 
@@ -611,7 +563,7 @@ async function fetchTableData() {
     let dataQuery = _supabase.from('event').select('*');
     dataQuery = applyBoFilter(dataQuery);
     dataQuery = applyDivisionOrPicFilter(dataQuery, currentUserSession.division);
-    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery, ['logged_by', 'location', 'category', 'subject', 'details', 'action_taken']);
+    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery);
 
     if (sortConfig.column && sortConfig.direction) {
       dataQuery = dataQuery.order(sortConfig.column, { ascending: sortConfig.direction === 'asc' });
@@ -649,7 +601,7 @@ function renderTable() {
     tbody.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ada data entry ditemukan.</td></tr>`;
     if (cardContainer) cardContainer.innerHTML = `<div class="p-4 text-center text-[#5f6368] dark:text-[#9aa0a6] text-xs">Tidak ada data entry ditemukan.</div>`;
     updatePaginationUI();
-    updateFilterButtonStyles();
+    tableFilter.updateButtonStyles();
     return;
   }
 
@@ -741,37 +693,16 @@ function renderTable() {
   });
 
   updatePaginationUI();
-  updateFilterButtonStyles();
+  tableFilter.updateButtonStyles();
 }
 
 function toggleFilterMenu(columnKey, event) {
   tableFilter.toggleMenu(columnKey, event, fetchedData);
 }
 
-function closeFilterPopover() {
-  tableFilter.closePopover();
-}
-
-function renderFilterCheckboxes() {
-  tableFilter.renderCheckboxes();
-}
-
-function toggleSelectAllFilters(checked) {
-  tableFilter.toggleSelectAll(checked);
-}
-
-function clearFilterColumn() {
-  tableFilter.clearColumn();
-}
-
-function applyFilter() {
-  tableFilter.applyFilter();
-  renderHamburgerMenu();
-}
-
 function applySort(direction) {
   sortConfig = { column: tableFilter.activeFilterColumn, direction };
-  closeFilterPopover();
+  tableFilter.closePopover();
   currentPage = 1;
   saveStateToSession();
   fetchTableData();
@@ -937,7 +868,7 @@ async function uploadToGoogleDrive(file) {
 
         try {
           resData = JSON.parse(rawText);
-        } catch (parseErr) {
+        } catch {
           if (rawText.includes("<!DOCTYPE") || rawText.includes("<html")) {
             throw new Error("Server Google Apps Script mengembalikan halaman HTML/Error. Pastikan Web App diset ke 'Anyone' (Siapa Saja).");
           } else {

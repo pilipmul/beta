@@ -184,20 +184,23 @@ async function runSpecificAnalysis() {
   if (content) content.classList.add('hidden');
 
   try {
-    // Pengecekan kelas TableFilterManager secara aman
     const FilterClass = window.TableFilterManager || (typeof TableFilterManager !== 'undefined' ? TableFilterManager : null);
+    const analisaCols = ['project', 'item', 'qty', 'frekKeluar', 'totalIn', 'totalOut', 'buffer', 'doh', 'statusMovement', 'lastIn', 'lastOut', 'rerataKeluarBulan'];
 
     if (!analisaFilterManager && FilterClass) {
       analisaFilterManager = new FilterClass({
         tableName: 'inventory',
         supabaseClient: _supabase,
-        columns: ['project', 'item', 'qty', 'frekKeluar', 'totalIn', 'totalOut', 'buffer', 'doh', 'statusMovement', 'lastIn', 'lastOut', 'rerataKeluarBulan'],
+        columns: analisaCols,
         numericColumns: ['qty', 'frekKeluar', 'totalIn', 'totalOut', 'buffer', 'doh', 'rerataKeluarBulan'],
         dateColumns: [],
+        localOnlyColumns: analisaCols,
+        buttonPrefix: 'btn-filter-analisa-',
         popoverId: 'analisaFilterPopover',
         containerId: 'analisaFilterItemsList',
         searchInputId: 'analisaFilterSearchInput',
         selectAllId: 'analisaSelectAllCheckbox',
+        autoBindGlobals: false,
         onFilterChange: () => {
           applyAndRenderAnalisaTable();
         }
@@ -310,7 +313,6 @@ async function runSpecificAnalysis() {
 
     fullAnalisaTableData.sort((a, b) => b.frekKeluar - a.frekKeluar || b.totalOut - a.totalOut);
 
-    // Sinkronkan ke window agar bisa diakses oleh table-filter.js
     window.fullData = fullAnalisaTableData;
 
     applyAndRenderAnalisaTable();
@@ -320,25 +322,6 @@ async function runSpecificAnalysis() {
   } catch (err) {
     alert('Gagal memuat tabel analisa: ' + err.message);
   }
-}
-
-function updateAnalisaFilterButtonStyles() {
-  const allColumns = ['project', 'item', 'qty', 'frekKeluar', 'totalIn', 'totalOut', 'buffer', 'doh', 'statusMovement', 'lastIn', 'lastOut', 'rerataKeluarBulan'];
-
-  allColumns.forEach(col => {
-    const btn = document.getElementById(`btn-filter-analisa-${col}`);
-    if (!btn) return;
-
-    const isActive = analisaFilterManager && analisaFilterManager.filterSelections && analisaFilterManager.filterSelections[col] && analisaFilterManager.filterSelections[col].size > 0;
-
-    if (isActive) {
-      btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] cursor-pointer transition-transform duration-150 scale-140 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-    } else {
-      btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white cursor-pointer transition-transform duration-150 scale-100 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-    }
-  });
 }
 
 function toggleAnalisaFilterMenu(columnKey, event) {
@@ -418,7 +401,7 @@ function getFilteredAnalisaData() {
 function applyAndRenderAnalisaTable() {
   const filteredData = getFilteredAnalisaData();
   renderAnalisaTable(filteredData);
-  updateAnalisaFilterButtonStyles();
+  if (analisaFilterManager) analisaFilterManager.updateButtonStyles();
 }
 
 function renderAnalisaTable(list) {
@@ -512,19 +495,12 @@ function exportAnalisaCSV() {
 function escapeHtml(str) {
   if (!str) return '';
   return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"')
+    .replace(/'/g, '');
 }
-
-document.addEventListener('click', function(e) {
-  const popover = document.getElementById('analisaFilterPopover');
-  if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[onclick*="toggleAnalisaFilterMenu"]')) {
-    if (analisaFilterManager) analisaFilterManager.closePopover();
-  }
-});
 
 // Window Exports
 window.getAnalisaViewHtml = getAnalisaViewHtml;

@@ -21,31 +21,17 @@ const tableFilter = new TableFilterManager({
   tableName: 'inventory',
   supabaseClient: _supabase,
   columns: ['no', 'user', 'item', 'in', 'out', 'date', 'note', 'trx_code', 'balance', 'project'],
+  searchColumns: ['user', 'item', 'note', 'trx_code', 'project'],
+  numericColumns: ['no', 'in', 'out', 'balance'],
+  dateColumns: ['date'],
+  storageKey: 'logistics_filterSelections',
   globalSearchQuery: globalSearchQuery,
-  popoverId: 'filterPopover',
-  containerId: 'filterItemsList',
-  searchInputId: 'filterSearchInput',
-  selectAllId: 'selectAllCheckbox',
   onFilterChange: () => {
     currentPage = 1;
     saveStateToSession();
     fetchTableData();
   }
 });
-
-// Load saved filters into tableFilter if present in sessionStorage
-try {
-  const savedFilters = JSON.parse(sessionStorage.getItem('logistics_filterSelections'));
-  if (savedFilters && typeof savedFilters === 'object') {
-    Object.keys(savedFilters).forEach(key => {
-      if (Array.isArray(savedFilters[key])) {
-        tableFilter.filterSelections[key] = new Set(savedFilters[key]);
-      }
-    });
-  }
-} catch {
-  tableFilter.filterSelections = {};
-}
 
 function canWriteLogistics() {
   if (typeof window.canWriteModule === 'function') {
@@ -57,14 +43,7 @@ function canWriteLogistics() {
 function saveStateToSession() {
   sessionStorage.setItem('logistics_globalSearchQuery', tableFilter.globalSearchQuery);
   sessionStorage.setItem('logistics_sortConfig', JSON.stringify(sortConfig));
-
-  const serializableFilters = {};
-  Object.keys(tableFilter.filterSelections).forEach(key => {
-    if (tableFilter.filterSelections[key] && tableFilter.filterSelections[key].size > 0) {
-      serializableFilters[key] = Array.from(tableFilter.filterSelections[key]);
-    }
-  });
-  sessionStorage.setItem('logistics_filterSelections', JSON.stringify(serializableFilters));
+  tableFilter.saveToSession();
 }
 
 function toggleConnDropdown(e) {
@@ -151,11 +130,6 @@ document.addEventListener('click', (e) => {
     dropdown.classList.add('hidden');
   }
 
-  const popover = document.getElementById('filterPopover');
-  if (popover && !popover.classList.contains('hidden') && !popover.contains(e.target) && !e.target.closest('button[id^="btn-filter-"]')) {
-    tableFilter.closePopover();
-  }
-
   if (!e.target.closest('#inputUser') && !e.target.closest('#userSuggestList')) {
     const el = document.getElementById('userSuggestList');
     if (el) el.classList.add('hidden');
@@ -226,7 +200,7 @@ function handleUserSuggest() {
   if (!canWriteLogistics()) return;
   const inputVal = document.getElementById('inputUser').value.trim().toLowerCase();
   const listEl = document.getElementById('userSuggestList');
-  
+
   if (!inputVal) {
     listEl.classList.add('hidden');
     listEl.innerHTML = '';
@@ -258,7 +232,7 @@ function handleItemSuggest() {
   if (!canWriteLogistics()) return;
   const inputVal = document.getElementById('inputItem').value.trim().toLowerCase();
   const listEl = document.getElementById('itemSuggestList');
-  
+
   if (!inputVal) {
     listEl.classList.add('hidden');
     listEl.innerHTML = '';
@@ -282,7 +256,7 @@ function handleItemSuggest() {
 
     const itemDiv = document.createElement('div');
     itemDiv.className = 'px-3 py-1.5 hover:bg-[#e8f0fe] dark:hover:bg-[#2c384e] hover:text-[#1a73e8] dark:hover:text-[#8ab4f8] text-[#202124] dark:text-[#e8eaed] cursor-pointer transition flex items-center justify-between gap-2';
-    
+
     itemDiv.innerHTML = `
       <span class="truncate font-medium text-xs">${escapeHtml(itemName)}</span>
       <span class="text-[10px] px-2 py-0.5 rounded-full bg-[#f1f3f4] dark:bg-[#3c4043] text-[#5f6368] dark:text-[#bdc1c6] font-normal whitespace-nowrap">${escapeHtml(String(itemStock))}</span>
@@ -316,32 +290,13 @@ function clearGlobalSearch() {
   fetchTableData();
 }
 
-function updateFilterButtonStyles() {
-  const allColumns = ['no', 'user', 'item', 'in', 'out', 'date', 'note', 'trx_code', 'balance', 'project'];
-
-  allColumns.forEach(col => {
-    const btn = document.getElementById(`btn-filter-${col}`);
-    if (!btn) return;
-
-    const isActive = tableFilter.filterSelections[col] && tableFilter.filterSelections[col].size > 0;
-
-    if (isActive) {
-      btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] cursor-pointer transition-transform duration-150 scale-140 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-    } else {
-      btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white cursor-pointer transition-transform duration-150 scale-100 inline-block";
-      btn.innerHTML = `<svg class="w-2 h-2" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-    }
-  });
-}
-
 async function fetchTableData() {
   const tbody = document.getElementById('tableBody');
   tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Memuat data...</td></tr>`;
 
   try {
     let countQuery = _supabase.from('inventory').select('*', { count: 'exact', head: true });
-    countQuery = tableFilter.applyToSupabaseQuery(countQuery, ['user', 'item', 'note', 'trx_code', 'project']);
+    countQuery = tableFilter.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
     if (countErr) throw countErr;
@@ -353,7 +308,7 @@ async function fetchTableData() {
       tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ditemukan transaksi yang sesuai.</td></tr>`;
       fetchedData = [];
       updatePaginationUI();
-      updateFilterButtonStyles();
+      tableFilter.updateButtonStyles();
       return;
     }
 
@@ -364,7 +319,7 @@ async function fetchTableData() {
     const toIndex = Math.min(currentPage * PAGE_SIZE - 1, totalRows - 1);
 
     let dataQuery = _supabase.from('inventory').select('*');
-    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery, ['user', 'item', 'note', 'trx_code', 'project']);
+    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery);
 
     if (sortConfig.column && sortConfig.direction) {
       dataQuery = dataQuery.order(sortConfig.column, { ascending: sortConfig.direction === 'asc' });
@@ -395,7 +350,7 @@ function renderTable() {
   if (fetchedData.length === 0) {
     tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ada data yang sesuai filter.</td></tr>`;
     updatePaginationUI();
-    updateFilterButtonStyles();
+    tableFilter.updateButtonStyles();
     return;
   }
 
@@ -425,37 +380,16 @@ function renderTable() {
   });
 
   updatePaginationUI();
-  updateFilterButtonStyles();
+  tableFilter.updateButtonStyles();
 }
 
-// Wrapper Functions connecting HTML controls directly to tableFilter
 function toggleFilterMenu(columnKey, event) {
   tableFilter.toggleMenu(columnKey, event, fetchedData);
 }
 
-function closeFilterPopover() {
-  tableFilter.closePopover();
-}
-
-function renderFilterCheckboxes() {
-  tableFilter.renderCheckboxes();
-}
-
-function toggleSelectAllFilters(checked) {
-  tableFilter.toggleSelectAll(checked);
-}
-
-function clearFilterColumn() {
-  tableFilter.clearColumn();
-}
-
-function applyFilter() {
-  tableFilter.applyFilter();
-}
-
 function applySort(direction) {
   sortConfig = { column: tableFilter.activeFilterColumn, direction };
-  closeFilterPopover();
+  tableFilter.closePopover();
   currentPage = 1;
   saveStateToSession();
   fetchTableData();
@@ -654,7 +588,7 @@ async function deleteDataInModal() {
 
 async function openExportModal() {
   const modal = document.getElementById('exportModal');
-  
+
   try {
     const { data, error } = await _supabase.from('inventory').select('item').not('item', 'is', null);
     if (error) throw error;
@@ -692,7 +626,7 @@ function renderExportItemCheckboxes() {
 
     const label = document.createElement('label');
     label.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-1 rounded cursor-pointer truncate';
-    
+
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.value = item;
