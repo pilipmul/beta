@@ -246,9 +246,29 @@ function setupDynamicFormCategory(divisionOverride = null) {
   categorySelect.innerHTML = '<option value="" disabled selected>Kategori</option>';
 
   const categories = {
-    cleaning: ['Routine Cleanup', 'Deep Cleaning', 'Chemical Spill', 'Restock Trigger', 'Neglect Notice'],
-    engineering: ['Machine Breakdown', 'Preventive Maintenance', 'Asset Replacement', 'Utility Failure'],
-    security: ['Facility Patrol', 'Access Breach', 'Property Lost/Found', 'Theft Incident', 'Gate Protocol']
+    cleaning: [
+      'Routine Cleanup',
+      'Deep Cleaning',
+      'Chemical Spill',
+      'Restock Trigger',
+      'Neglect Notice',
+      'Cross-Division Escalation'
+    ],
+    engineering: [
+      'Machine Breakdown',
+      'Preventive Maintenance',
+      'Asset Replacement',
+      'Utility Failure',
+      'Cross-Division Escalation'
+    ],
+    security: [
+      'Facility Patrol',
+      'Access Breach',
+      'Property Lost/Found',
+      'Theft Incident',
+      'Gate Protocol',
+      'Cross-Division Escalation'
+    ]
   };
 
   const targetDiv = divisionOverride || currentUserSession.division;
