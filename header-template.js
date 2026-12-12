@@ -359,3 +359,10 @@ function initNavbarAccess() {
         el.classList.toggle("hidden", !allowed);
     });
 }
+(function loadNotificationsScript() {
+    if (document.querySelector('script[src*="notifications.js"]')) return;
+    const s = document.createElement('script');
+    s.src = './notifications.js';
+    s.defer = true;
+    document.head.appendChild(s);
+})();
