@@ -99,6 +99,8 @@ function initTableFilter() {
     numericColumns: [],
     jsonbColumns: [],
     splitColumns: { PIC: "," },
+    searchColumns: ["Tanggal", "Type", "Sumber", "Case", "PIC", "Update", "Target", "Status"],
+    clientSideOnly: true,
     storageKey: "rkm_filterSelections",
     globalSearchQuery: globalSearchQuery,
     onFilterChange: () => {

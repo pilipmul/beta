@@ -1,92 +1,247 @@
 /**
  * TableFilterManager
- * Reusable class for cascading column filters with dynamic popovers,
- * Excel-style tree filtering, automatic sessionStorage persistence,
- * button indicator styling, BO/site base query modification, and global HTML onclick binding.
+ * Reusable class for cascading column filters with auto-injected popover UI,
+ * Excel-style date tree filtering, automatic sessionStorage persistence,
+ * PostgREST query escaping, and adaptive light/dark theme support.
  */
 class TableFilterManager {
+  /** @type {TableFilterManager | null} */
+  static #activeInstance = null;
+
+  static #ID_MONTHS = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+
+  static #EN_MONTHS = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  #abortController = new AbortController();
+  #debounceTimer = null;
+
   constructor(options) {
+    if (!options?.tableName || !options?.supabaseClient) {
+      throw new Error('TableFilterManager membutuhkan `tableName` dan `supabaseClient`.');
+    }
+
     this.tableName = options.tableName;
     this.supabaseClient = options.supabaseClient;
-    this.allColumns = options.columns || [];
-    this.dateColumns = new Set(options.dateColumns || ['date', 'created_at', 'updated_at']);
-    this.numericColumns = new Set(options.numericColumns || ['no', 'in', 'out', 'balance']);
-    this.jsonbColumns = new Set(options.jsonbColumns || ['validasi', 'update']);
-    this.localOnlyColumns = new Set(options.localOnlyColumns || []);
-    this.splitColumns = options.splitColumns || {};
-    this.searchColumns = options.searchColumns || [];
-    this.baseQueryModifier = options.baseQueryModifier || null;
-    this.onFilterChange = options.onFilterChange;
-    this.onAfterApply = options.onAfterApply;
+    this.allColumns = options.columns ?? [];
+    this.dateColumns = new Set(options.dateColumns ?? ['date', 'created_at', 'updated_at']);
+    this.numericColumns = new Set(options.numericColumns ?? ['no', 'in', 'out', 'balance']);
+    this.jsonbColumns = new Set(options.jsonbColumns ?? ['validasi', 'update']);
+    this.localOnlyColumns = new Set(options.localOnlyColumns ?? []);
+    this.clientSideOnly = Boolean(options.clientSideOnly);
+    this.splitColumns = options.splitColumns ?? {};
+    this.searchColumns = options.searchColumns ?? [];
+    this.baseQueryModifier = options.baseQueryModifier ?? null;
+    this.onFilterChange = options.onFilterChange ?? null;
+    this.onAfterApply = options.onAfterApply ?? null;
 
-    // Konfigurasi Session Storage & Default Filter
-    this.storageKey = options.storageKey || null;
-    this.defaultFilters = options.defaultFilters || {};
-    this.buttonPrefix = options.buttonPrefix || 'btn-filter-';
+    this.storageKey = options.storageKey ?? null;
+    this.defaultFilters = options.defaultFilters ?? {};
+    this.buttonPrefix = options.buttonPrefix ?? 'btn-filter-';
 
-    this.globalSearchQuery = options.globalSearchQuery || '';
+    this.popoverId = options.popoverId ?? 'filterPopover';
+    this.containerId = options.containerId ?? 'filterItemsList';
+    this.searchInputId = options.searchInputId ?? 'filterSearchInput';
+    this.selectAllId = options.selectAllId ?? 'selectAllCheckbox';
+
+    this.globalSearchQuery = options.globalSearchQuery ?? '';
     this.filterSelections = {};
     this.activeFilterColumn = null;
+    this.lastTriggerEl = null;
     this.draftFilterSelections = new Set();
     this.dbFilterOptions = {};
 
-    this.popoverEl = document.getElementById(options.popoverId || 'filterPopover');
-    this.containerEl = document.getElementById(options.containerId || 'filterItemsList');
-    this.searchInputEl = document.getElementById(options.searchInputId || 'filterSearchInput');
-    this.selectAllCbEl = document.getElementById(options.selectAllId || 'selectAllCheckbox');
+    this.#ensurePopoverElement();
+
+    this.popoverEl = document.getElementById(this.popoverId);
+    this.containerEl = document.getElementById(this.containerId);
+    this.searchInputEl = document.getElementById(this.searchInputId);
+    this.selectAllCbEl = document.getElementById(this.selectAllId);
+    this.applyBtnEl = document.getElementById(options.applyBtnId ?? 'btnFilterApply');
+    this.clearBtnEl = document.getElementById(options.clearBtnId ?? 'btnFilterClear');
+    this.closeBtnEl = document.getElementById(options.closeBtnId ?? 'btnFilterClose');
 
     this.loadFromSession();
-    this._bindEvents();
+    this.#setupAccessibility();
+    this.#bindEvents();
 
     if (options.autoBindGlobals !== false) {
       this.bindGlobalHelpers();
     }
   }
 
-  _bindEvents() {
-    if (this.searchInputEl) {
-      this.searchInputEl.setAttribute('autocomplete', 'off');
-      this.searchInputEl.oninput = () => this.renderCheckboxes();
-    }
+  #ensurePopoverElement() {
+    if (document.getElementById(this.popoverId)) return;
 
-    if (this.selectAllCbEl) {
-      this.selectAllCbEl.onchange = (e) => this.toggleSelectAll(e.target.checked);
-    }
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = `
+      <div id="${this.popoverId}" class="hidden absolute z-[10005] w-56 bg-white dark:bg-[#202124] border border-[#dadce0] dark:border-[#3c4043] rounded-lg shadow-xl p-2 text-[#202124] dark:text-[#e8eaed] select-none">
+        <div class="mb-1.5">
+          <input
+            type="text"
+            id="${this.searchInputId}"
+            placeholder="Cari opsi..."
+            autocomplete="off"
+            class="w-full px-2 py-1 text-[11px] bg-[#f1f3f4] dark:bg-[#2d2d2d] border border-transparent focus:border-[#1a73e8] dark:focus:border-[#8ab4f8] focus:bg-white dark:focus:bg-[#202124] rounded outline-none text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6]"
+          />
+        </div>
+        <label class="flex items-center gap-2 text-[11px] font-medium text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-1 rounded cursor-pointer border-b border-[#dadce0] dark:border-[#3c4043] mb-1">
+          <input type="checkbox" id="${this.selectAllId}" class="filter-cb" />
+          <span>(Select All)</span>
+        </label>
+        <div id="${this.containerId}" class="max-h-48 overflow-y-auto space-y-0.5 pr-0.5"></div>
+        <div class="flex items-center justify-between pt-1.5 mt-1.5 border-t border-[#dadce0] dark:border-[#3c4043] text-[11px]">
+          <button
+            type="button"
+            id="btnFilterClear"
+            class="px-2 py-0.5 text-[#d93025] dark:text-[#f28b82] hover:bg-[#fce8e6] dark:hover:bg-[#3c2726] rounded font-medium transition-colors cursor-pointer"
+          >
+            Reset
+          </button>
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              id="btnFilterClose"
+              class="px-2 py-0.5 text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] rounded transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              id="btnFilterApply"
+              class="px-2.5 py-0.5 bg-[#1a73e8] dark:bg-[#8ab4f8] text-white dark:text-[#202124] hover:opacity-90 rounded font-medium transition-opacity cursor-pointer"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      </div>
+    `.trim();
 
-    // Tutup popover otomatis saat klik di luar area filter
-    if (!TableFilterManager._outsideClickBound) {
-      document.addEventListener('click', (e) => {
-        const activeInstance = TableFilterManager._activeInstance;
-        if (!activeInstance || !activeInstance.popoverEl) return;
-        if (
-          !activeInstance.popoverEl.classList.contains('hidden') &&
-          !activeInstance.popoverEl.contains(e.target) &&
-          !e.target.closest(`button[id^="${activeInstance.buttonPrefix}"]`)
-        ) {
-          activeInstance.closePopover();
-        }
-      });
-      TableFilterManager._outsideClickBound = true;
+    if (wrapper.firstElementChild) {
+      document.body.appendChild(wrapper.firstElementChild);
     }
   }
 
-  // Daftarkan fungsi standar ke window agar HTML onclick langsung bekerja tanpa wrapper di modul
+  #setupAccessibility() {
+    if (this.popoverEl) {
+      this.popoverEl.setAttribute('role', 'dialog');
+      this.popoverEl.setAttribute('aria-modal', 'false');
+    }
+
+    for (const col of this.allColumns) {
+      const btn = document.getElementById(`${this.buttonPrefix}${col}`);
+      if (btn) {
+        btn.setAttribute('aria-haspopup', 'dialog');
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    }
+  }
+
+  #bindEvents() {
+    const { signal } = this.#abortController;
+
+    if (this.searchInputEl) {
+      this.searchInputEl.setAttribute('autocomplete', 'off');
+      this.searchInputEl.addEventListener(
+        'input',
+        () => {
+          clearTimeout(this.#debounceTimer);
+          this.#debounceTimer = setTimeout(() => {
+            this.renderCheckboxes();
+          }, 120);
+        },
+        { signal }
+      );
+    }
+
+    this.selectAllCbEl?.addEventListener(
+      'change',
+      (e) => this.toggleSelectAll(e.target.checked),
+      { signal }
+    );
+
+    this.applyBtnEl?.addEventListener(
+      'click',
+      () => {
+        this.applyFilter();
+        this.onAfterApply?.();
+      },
+      { signal }
+    );
+
+    this.clearBtnEl?.addEventListener(
+      'click',
+      () => this.clearColumn(),
+      { signal }
+    );
+
+    this.closeBtnEl?.addEventListener(
+      'click',
+      () => this.closePopover(),
+      { signal }
+    );
+
+    document.addEventListener(
+      'click',
+      (e) => {
+        if (TableFilterManager.#activeInstance !== this || !this.popoverEl) return;
+        if (
+          !this.popoverEl.classList.contains('hidden') &&
+          !this.popoverEl.contains(e.target) &&
+          !e.target.closest(`button[id^="${this.buttonPrefix}"]`)
+        ) {
+          this.closePopover();
+        }
+      },
+      { signal }
+    );
+
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (
+          e.key === 'Escape' &&
+          TableFilterManager.#activeInstance === this &&
+          this.popoverEl &&
+          !this.popoverEl.classList.contains('hidden')
+        ) {
+          e.preventDefault();
+          this.closePopover(true);
+        }
+      },
+      { signal }
+    );
+  }
+
   bindGlobalHelpers() {
-    TableFilterManager._activeInstance = this;
+    TableFilterManager.#activeInstance = this;
     window.closeFilterPopover = () => this.closePopover();
     window.renderFilterCheckboxes = () => this.renderCheckboxes();
     window.toggleSelectAllFilters = (checked) => this.toggleSelectAll(checked);
     window.clearFilterColumn = () => this.clearColumn();
     window.applyFilter = () => {
       this.applyFilter();
-      if (typeof this.onAfterApply === 'function') this.onAfterApply();
+      this.onAfterApply?.();
     };
   }
 
-  // Muat state filter dari sessionStorage atau terapkan defaultFilters
+  destroy() {
+    clearTimeout(this.#debounceTimer);
+    this.#abortController.abort();
+    if (TableFilterManager.#activeInstance === this) {
+      TableFilterManager.#activeInstance = null;
+    }
+  }
+
   loadFromSession() {
     if (!this.storageKey) {
-      this._applyDefaultFilters();
+      this.#applyDefaultFilters();
       return;
     }
 
@@ -96,74 +251,101 @@ class TableFilterManager {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
           this.filterSelections = {};
-          Object.keys(parsed).forEach(key => {
-            if (Array.isArray(parsed[key]) && parsed[key].length > 0) {
-              this.filterSelections[key] = new Set(parsed[key]);
+          for (const [key, vals] of Object.entries(parsed)) {
+            if (Array.isArray(vals) && vals.length > 0) {
+              this.filterSelections[key] = new Set(vals);
             }
-          });
+          }
           return;
         }
       }
     } catch {
-      // Abaikan jika JSON rusak dan gunakan default
+      sessionStorage.removeItem(this.storageKey);
     }
 
-    this._applyDefaultFilters();
+    this.#applyDefaultFilters();
   }
 
-  _applyDefaultFilters() {
+  #applyDefaultFilters() {
     this.filterSelections = {};
-    Object.keys(this.defaultFilters).forEach(key => {
-      const vals = this.defaultFilters[key];
+    for (const [key, vals] of Object.entries(this.defaultFilters)) {
       if (Array.isArray(vals) && vals.length > 0) {
         this.filterSelections[key] = new Set(vals);
       }
-    });
+    }
   }
 
-  // Simpan state filter aktif ke sessionStorage
   saveToSession() {
     if (!this.storageKey) return;
     const serializable = {};
-    Object.keys(this.filterSelections).forEach(key => {
-      if (this.filterSelections[key] && this.filterSelections[key].size > 0) {
-        serializable[key] = Array.from(this.filterSelections[key]);
+    for (const [key, set] of Object.entries(this.filterSelections)) {
+      if (set?.size > 0) {
+        serializable[key] = Array.from(set);
       }
-    });
+    }
     sessionStorage.setItem(this.storageKey, JSON.stringify(serializable));
   }
 
-  // Perbarui gaya ikon tombol filter di header tabel secara otomatis
-  updateButtonStyles() {
-    this.allColumns.forEach(col => {
-      const btn = document.getElementById(`${this.buttonPrefix}${col}`);
-      if (!btn) return;
-
-      const isActive = this.filterSelections[col] && this.filterSelections[col].size > 0;
-
-      if (isActive) {
-        btn.className = "p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] transition-transform duration-150 scale-120 inline-block";
-        btn.innerHTML = `<svg class="w-2.5 h-2.5" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
-      } else {
-        btn.className = "p-0.5 text-[#5f6368] dark:text-[#bdc1c6] transition-transform duration-150 scale-100 inline-block";
-        btn.innerHTML = `<svg class="w-2.5 h-2.5" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
-      }
-    });
+  getActiveFilters() {
+    const result = {};
+    for (const [key, set] of Object.entries(this.filterSelections)) {
+      if (set?.size > 0) result[key] = Array.from(set);
+    }
+    return result;
   }
 
-  // Ekstrak nilai pertama (LIFO) jika kolom bertipe JSONB array
-  _extractValue(rawVal, colKey) {
+  updateButtonStyles() {
+    for (const col of this.allColumns) {
+      const btn = document.getElementById(`${this.buttonPrefix}${col}`);
+      if (!btn) continue;
+
+      const isActive = (this.filterSelections[col]?.size ?? 0) > 0;
+      btn.setAttribute('aria-pressed', String(isActive));
+
+      if (isActive) {
+        btn.className = 'p-0.5 text-[#1a73e8] dark:text-[#8ab4f8] transition-transform duration-150 scale-120 inline-block';
+        btn.innerHTML = `<svg class="w-2.5 h-2.5" aria-hidden="true" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
+      } else {
+        btn.className = 'p-0.5 text-[#5f6368] dark:text-[#bdc1c6] transition-transform duration-150 scale-100 inline-block';
+        btn.innerHTML = `<svg class="w-2.5 h-2.5" aria-hidden="true" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
+      }
+    }
+  }
+
+  #escapePostgrestValue(val) {
+    return `"${String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  }
+
+  #escapePostgrestLike(val) {
+    const escaped = String(val)
+      .replace(/\\/g, '\\\\')
+      .replace(/%/g, '\\%')
+      .replace(/_/g, '\\_')
+      .replace(/"/g, '\\"');
+    return `"%${escaped}%"`;
+  }
+
+  #getRowRawValue(row, colKey) {
+    if (!row || typeof row !== 'object') return undefined;
+    if (row[colKey] !== undefined) return row[colKey];
+    const lowerKey = colKey.toLowerCase();
+    if (row[lowerKey] !== undefined) return row[lowerKey];
+    const matchedKey = Object.keys(row).find((k) => k.toLowerCase() === lowerKey);
+    return matchedKey ? row[matchedKey] : undefined;
+  }
+
+  #extractValue(rawVal, colKey) {
     if (rawVal === null || rawVal === undefined || rawVal === '') return '-';
 
     if (this.jsonbColumns.has(colKey)) {
       if (Array.isArray(rawVal)) {
-        return rawVal[0] !== undefined && rawVal[0] !== null && rawVal[0] !== '' ? String(rawVal[0]) : '-';
+        return rawVal[0] != null && rawVal[0] !== '' ? String(rawVal[0]) : '-';
       }
       if (typeof rawVal === 'string') {
         try {
           const parsed = JSON.parse(rawVal);
           if (Array.isArray(parsed)) {
-            return parsed[0] !== undefined && parsed[0] !== null && parsed[0] !== '' ? String(parsed[0]) : '-';
+            return parsed[0] != null && parsed[0] !== '' ? String(parsed[0]) : '-';
           }
         } catch {
           return rawVal;
@@ -174,26 +356,51 @@ class TableFilterManager {
     return String(rawVal);
   }
 
-  // Ekstrak array nilai (memecah multi-value jika kolom terdaftar di splitColumns)
-  _extractValuesArray(rawVal, colKey) {
-    const val = this._extractValue(rawVal, colKey);
+  #extractValuesArray(rawVal, colKey) {
+    const val = this.#extractValue(rawVal, colKey);
     if (val === '-') return ['-'];
 
     const delimiter = this.splitColumns[colKey];
     if (delimiter) {
-      const parts = val.split(delimiter).map(s => s.trim()).filter(s => s !== '');
+      const parts = val.split(delimiter).map((s) => s.trim()).filter(Boolean);
       return parts.length > 0 ? parts : ['-'];
     }
 
     return [val];
   }
 
-  _applySingleFilter(query, colKey, selectedSet) {
+  #filterFallbackRows(rows, excludeColumnKey) {
+    let result = rows;
+
+    const trimmedSearch = this.globalSearchQuery.trim().toLowerCase();
+    if (trimmedSearch && this.searchColumns.length > 0) {
+      result = result.filter((row) =>
+        this.searchColumns.some((col) => {
+          const val = this.#extractValue(this.#getRowRawValue(row, col), col);
+          return val !== '-' && val.toLowerCase().includes(trimmedSearch);
+        })
+      );
+    }
+
+    for (const [colKey, selectedSet] of Object.entries(this.filterSelections)) {
+      if (colKey === excludeColumnKey || !selectedSet || selectedSet.size === 0) continue;
+
+      result = result.filter((row) => {
+        const raw = this.#getRowRawValue(row, colKey);
+        const rowVals = this.#extractValuesArray(raw, colKey);
+        return rowVals.some((v) => selectedSet.has(v));
+      });
+    }
+
+    return result;
+  }
+
+  #applySingleFilter(query, colKey, selectedSet) {
     if (!selectedSet || selectedSet.size === 0) return query;
 
     const selectedArray = Array.from(selectedSet);
     const hasBlank = selectedArray.includes('-');
-    const nonBlankValues = selectedArray.filter(v => v !== '-');
+    const nonBlankValues = selectedArray.filter((v) => v !== '-');
     const isNumeric = this.numericColumns.has(colKey);
     const isJsonb = this.jsonbColumns.has(colKey);
     const delimiter = this.splitColumns[colKey];
@@ -201,12 +408,11 @@ class TableFilterManager {
     if (delimiter) {
       const conditions = [];
       if (hasBlank) {
-        conditions.push(`${colKey}.is.null`);
-        conditions.push(`${colKey}.eq.""`);
+        conditions.push(`${colKey}.is.null`, `${colKey}.eq.""`);
       }
-      nonBlankValues.forEach(v => {
-        conditions.push(`${colKey}.ilike.%${v}%`);
-      });
+      for (const v of nonBlankValues) {
+        conditions.push(`${colKey}.ilike.${this.#escapePostgrestLike(v)}`);
+      }
       return conditions.length > 0 ? query.or(conditions.join(',')) : query;
     }
 
@@ -215,71 +421,78 @@ class TableFilterManager {
       const conditions = [];
 
       if (hasBlank) {
-        conditions.push(`${colKey}.is.null`);
-        conditions.push(`${targetCol}.is.null`);
-        conditions.push(`${targetCol}.eq.""`);
+        conditions.push(`${colKey}.is.null`, `${targetCol}.is.null`, `${targetCol}.eq.""`);
       }
-
-      if (nonBlankValues.length > 0) {
-        nonBlankValues.forEach(v => {
-          conditions.push(`${targetCol}.eq."${v.replace(/"/g, '\\"')}"`);
-        });
+      for (const v of nonBlankValues) {
+        conditions.push(`${targetCol}.eq.${this.#escapePostgrestValue(v)}`);
       }
-
       return conditions.length > 0 ? query.or(conditions.join(',')) : query;
     }
 
     if (hasBlank && nonBlankValues.length === 0) {
-      return isNumeric ? query.is(colKey, null) : query.or(`${colKey}.is.null,${colKey}.eq.`);
+      return isNumeric ? query.is(colKey, null) : query.or(`${colKey}.is.null,${colKey}.eq.""`);
     }
 
     if (hasBlank && nonBlankValues.length > 0) {
-      const formattedNonBlank = nonBlankValues.map(v => `${v}`).join(',');
+      const formattedIn = nonBlankValues
+        .map((v) => (isNumeric ? Number(v) : this.#escapePostgrestValue(v)))
+        .join(',');
+
       return isNumeric
-        ? query.or(`${colKey}.in.(${formattedNonBlank}),${colKey}.is.null`)
-        : query.or(`${colKey}.in.(${formattedNonBlank}),${colKey}.is.null,${colKey}.eq.`);
+        ? query.or(`${colKey}.in.(${formattedIn}),${colKey}.is.null`)
+        : query.or(`${colKey}.in.(${formattedIn}),${colKey}.is.null,${colKey}.eq.""`);
     }
 
     if (!hasBlank && nonBlankValues.length > 0) {
-      return query.in(colKey, nonBlankValues);
+      return query.in(colKey, isNumeric ? nonBlankValues.map(Number) : nonBlankValues);
     }
 
     return query;
   }
 
   applyToSupabaseQuery(query, searchColumnsOverride = null) {
-    const colsToSearch = searchColumnsOverride || this.searchColumns;
-    if (this.globalSearchQuery && colsToSearch.length > 0) {
-      const orConditions = colsToSearch.map(col => `${col}.ilike.%${this.globalSearchQuery}%`).join(',');
+    const colsToSearch = searchColumnsOverride ?? this.searchColumns;
+    const trimmedSearch = this.globalSearchQuery.trim();
+
+    if (trimmedSearch && colsToSearch.length > 0) {
+      const safePattern = this.#escapePostgrestLike(trimmedSearch);
+      const orConditions = colsToSearch.map((col) => `${col}.ilike.${safePattern}`).join(',');
       query = query.or(orConditions);
     }
 
-    for (const colKey in this.filterSelections) {
-      query = this._applySingleFilter(query, colKey, this.filterSelections[colKey]);
+    for (const [colKey, selectedSet] of Object.entries(this.filterSelections)) {
+      query = this.#applySingleFilter(query, colKey, selectedSet);
     }
     return query;
   }
 
-  toggleMenu(columnKey, event, fallbackData = []) {
-    if (event) event.stopPropagation();
-    TableFilterManager._activeInstance = this;
+  async toggleMenu(columnKey, event, fallbackData = []) {
+    event?.stopPropagation();
 
-    if (this.activeFilterColumn === columnKey && !this.popoverEl.classList.contains('hidden')) {
+    if (TableFilterManager.#activeInstance && TableFilterManager.#activeInstance !== this) {
+      TableFilterManager.#activeInstance.closePopover();
+    }
+    TableFilterManager.#activeInstance = this;
+
+    if (this.activeFilterColumn === columnKey && this.popoverEl && !this.popoverEl.classList.contains('hidden')) {
       this.closePopover();
       return;
     }
 
     this.activeFilterColumn = columnKey;
+    this.lastTriggerEl = event?.currentTarget ?? null;
+    this.lastTriggerEl?.setAttribute('aria-expanded', 'true');
 
-    if (event && event.currentTarget) {
-      const rect = event.currentTarget.getBoundingClientRect();
-      let leftPos = Math.max(10, Math.min(rect.left + window.scrollX - 100, window.innerWidth - 230));
+    if (this.popoverEl && this.lastTriggerEl) {
+      const rect = this.lastTriggerEl.getBoundingClientRect();
+      const leftPos = Math.max(10, Math.min(rect.left + window.scrollX - 100, window.innerWidth - 234));
       this.popoverEl.style.top = `${rect.bottom + window.scrollY + 4}px`;
       this.popoverEl.style.left = `${leftPos}px`;
     }
 
     if (this.searchInputEl) this.searchInputEl.value = '';
-    this.popoverEl.classList.remove('hidden');
+    this.popoverEl?.classList.remove('hidden');
+    this.searchInputEl?.focus();
 
     const isNumeric = this.numericColumns.has(columnKey);
     const sortFn = (a, b) => {
@@ -288,7 +501,7 @@ class TableFilterManager {
       if (isNumeric) {
         const numA = Number(a);
         const numB = Number(b);
-        if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
+        if (!Number.isNaN(numA) && !Number.isNaN(numB)) return numA - numB;
       }
       return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
     };
@@ -297,23 +510,18 @@ class TableFilterManager {
     const activeSelections = this.filterSelections[columnKey] ? Array.from(this.filterSelections[columnKey]) : [];
     const isColumnFiltered = activeSelections.length > 0;
 
-    // Jika kolom hanya diproses lokal, gunakan fallbackData + pilihan aktif
-    if (this.localOnlyColumns.has(columnKey)) {
-      const localVals = hasActiveData
-        ? fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey))
-        : [];
-      const mergedOptions = new Set([...localVals, ...activeSelections]);
-      this.dbFilterOptions[columnKey] = Array.from(mergedOptions).sort(sortFn);
-      this._updateDrafts();
-      return;
-    }
+    const useLocal =
+      this.clientSideOnly ||
+      this.localOnlyColumns.has(columnKey) ||
+      (!isColumnFiltered && hasActiveData && fallbackData.length < 200);
 
-    // Jika kolom ini belum difilter dan data aktif tidak terpotong pagination (< 200),
-    // gunakan langsung data aktif; jika sudah difilter atau data besar, ambil seluruh opsi lain dari database
-    if (!isColumnFiltered && hasActiveData && fallbackData.length < 200) {
-      const localVals = fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey));
-      this.dbFilterOptions[columnKey] = Array.from(new Set(localVals)).sort(sortFn);
-      this._updateDrafts();
+    if (useLocal) {
+      const scopedRows = hasActiveData ? this.#filterFallbackRows(fallbackData, columnKey) : [];
+      const localVals = scopedRows.flatMap((r) =>
+        this.#extractValuesArray(this.#getRowRawValue(r, columnKey), columnKey)
+      );
+      this.dbFilterOptions[columnKey] = Array.from(new Set([...localVals, ...activeSelections])).sort(sortFn);
+      this.#updateDrafts();
       return;
     }
 
@@ -321,100 +529,116 @@ class TableFilterManager {
       this.containerEl.innerHTML = `<div class="p-2 text-center text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">Memuat opsi...</div>`;
     }
 
-    // Ambil seluruh nilai unik dari database sesuai hak akses BO & filter kolom lain (kecuali kolom ini sendiri)
-    let query = this.supabaseClient.from(this.tableName).select(columnKey);
+    try {
+      const fetchedValues = await this.#fetchUniqueColumnValues(columnKey);
+      this.dbFilterOptions[columnKey] = Array.from(new Set([...fetchedValues, ...activeSelections])).sort(sortFn);
+    } catch {
+      const scopedRows = hasActiveData ? this.#filterFallbackRows(fallbackData, columnKey) : [];
+      const localVals = scopedRows.flatMap((r) =>
+        this.#extractValuesArray(this.#getRowRawValue(r, columnKey), columnKey)
+      );
+      this.dbFilterOptions[columnKey] = Array.from(new Set([...localVals, ...activeSelections])).sort(sortFn);
+    }
+
+    if (this.activeFilterColumn === columnKey) {
+      this.#updateDrafts();
+    }
+  }
+
+  async #fetchUniqueColumnValues(columnKey) {
+    let query = this.supabaseClient.from(this.tableName).select(columnKey).limit(5000);
 
     if (typeof this.baseQueryModifier === 'function') {
       query = this.baseQueryModifier(query);
     }
 
-    if (this.globalSearchQuery !== '' && this.searchColumns.length > 0) {
-      const orConditions = this.searchColumns.map(col => `${col}.ilike.%${this.globalSearchQuery}%`).join(',');
+    const trimmedSearch = this.globalSearchQuery.trim();
+    if (trimmedSearch && this.searchColumns.length > 0) {
+      const safePattern = this.#escapePostgrestLike(trimmedSearch);
+      const orConditions = this.searchColumns.map((col) => `${col}.ilike.${safePattern}`).join(',');
       query = query.or(orConditions);
     }
 
-    for (const key in this.filterSelections) {
+    for (const [key, selectedSet] of Object.entries(this.filterSelections)) {
       if (key === columnKey) continue;
-      query = this._applySingleFilter(query, key, this.filterSelections[key]);
+      query = this.#applySingleFilter(query, key, selectedSet);
     }
 
-    query.then(({ data, error }) => {
-      if (!error && data) {
-        const vals = data.flatMap(r => this._extractValuesArray(r[columnKey], columnKey));
-        const mergedOptions = new Set([...vals, ...activeSelections]);
-        this.dbFilterOptions[columnKey] = Array.from(mergedOptions).sort(sortFn);
-      } else {
-        const localVals = hasActiveData
-          ? fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey))
-          : [];
-        this.dbFilterOptions[columnKey] = Array.from(new Set([...localVals, ...activeSelections])).sort(sortFn);
-      }
-      this._updateDrafts();
-    }).catch(() => {
-      const localVals = hasActiveData
-        ? fallbackData.flatMap(r => this._extractValuesArray(r[columnKey], columnKey))
-        : [];
-      this.dbFilterOptions[columnKey] = Array.from(new Set([...localVals, ...activeSelections])).sort(sortFn);
-      this._updateDrafts();
-    });
+    const { data, error } = await query;
+    if (error || !data) throw error ?? new Error('Gagal mengambil opsi filter');
+
+    return data.flatMap((r) => this.#extractValuesArray(this.#getRowRawValue(r, columnKey), columnKey));
   }
 
-  _updateDrafts() {
+  #updateDrafts() {
+    if (!this.activeFilterColumn) return;
     const activeSaved = this.filterSelections[this.activeFilterColumn];
-    const allOpts = this.dbFilterOptions[this.activeFilterColumn] || [];
-    this.draftFilterSelections = (activeSaved && activeSaved.size > 0) ? new Set(activeSaved) : new Set(allOpts);
+    const allOpts = this.dbFilterOptions[this.activeFilterColumn] ?? [];
+    this.draftFilterSelections = activeSaved?.size > 0 ? new Set(activeSaved) : new Set(allOpts);
     this.renderCheckboxes();
   }
 
-  _getFilteredValues() {
-    const uniqueValues = this.dbFilterOptions[this.activeFilterColumn] || [];
-    const searchVal = this.searchInputEl ? this.searchInputEl.value.trim().toLowerCase() : '';
+  #getFilteredValues() {
+    if (!this.activeFilterColumn) return [];
+    const uniqueValues = this.dbFilterOptions[this.activeFilterColumn] ?? [];
+    const searchVal = this.searchInputEl?.value.trim().toLowerCase() ?? '';
 
     if (!searchVal) return uniqueValues;
 
     const isDateCol = this.dateColumns.has(this.activeFilterColumn);
-    const monthNames = ["januari", "februari", "maret", "april", "mei", "juni", "juli", "agustus", "september", "oktober", "november", "desember"];
-    const monthNamesEn = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
-    return uniqueValues.filter(val => {
-      if (val === '-') return searchVal === '-' || searchVal === 'blank' || searchVal === '(blank)';
-      if (!isDateCol) return val.toLowerCase().includes(searchVal);
+    return uniqueValues.filter((val) => {
+      if (val === '-') {
+        return searchVal === '-' || 'blank'.includes(searchVal) || '(blank)'.includes(searchVal);
+      }
+      if (!isDateCol) {
+        return val.toLowerCase().includes(searchVal);
+      }
 
       const d = new Date(val);
-      if (isNaN(d.getTime())) return val.toLowerCase().includes(searchVal);
+      if (Number.isNaN(d.getTime())) return val.toLowerCase().includes(searchVal);
 
       const yearStr = String(d.getFullYear());
       const monthIdx = d.getMonth();
       const dayVal = String(d.getDate());
 
-      return yearStr.includes(searchVal) ||
-        monthNames[monthIdx].includes(searchVal) ||
-        monthNamesEn[monthIdx].includes(searchVal) ||
+      return (
+        yearStr.includes(searchVal) ||
+        TableFilterManager.#ID_MONTHS[monthIdx].toLowerCase().includes(searchVal) ||
+        TableFilterManager.#EN_MONTHS[monthIdx].toLowerCase().includes(searchVal) ||
         val.toLowerCase().includes(searchVal) ||
-        dayVal.includes(searchVal);
+        dayVal.includes(searchVal)
+      );
     });
   }
 
   renderCheckboxes() {
-    if (!this.containerEl) return;
-    this.containerEl.innerHTML = '';
+    if (!this.containerEl || !this.activeFilterColumn) return;
 
-    const uniqueValues = this.dbFilterOptions[this.activeFilterColumn] || [];
+    const fragment = document.createDocumentFragment();
+
     if (this.dateColumns.has(this.activeFilterColumn)) {
-      this._renderDateTree(uniqueValues);
+      const uniqueValues = this.dbFilterOptions[this.activeFilterColumn] ?? [];
+      this.#buildDateTreeFragment(fragment, uniqueValues);
     } else {
-      this._renderFlatCheckboxes(uniqueValues);
+      const filteredValues = this.#getFilteredValues();
+      this.#buildFlatCheckboxesFragment(fragment, filteredValues);
     }
 
+    this.containerEl.replaceChildren(fragment);
     this.updateSelectAllState();
   }
 
-  _renderFlatCheckboxes(uniqueValues) {
-    const searchVal = this.searchInputEl ? this.searchInputEl.value.trim().toLowerCase() : '';
+  #buildFlatCheckboxesFragment(fragment, filteredValues) {
+    if (filteredValues.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'p-2 text-center text-[11px] text-[#5f6368] dark:text-[#9aa0a6]';
+      emptyEl.textContent = 'Tidak ada opsi cocok';
+      fragment.appendChild(emptyEl);
+      return;
+    }
 
-    uniqueValues.forEach(val => {
-      if (searchVal && !val.toLowerCase().includes(searchVal)) return;
-
+    for (const val of filteredValues) {
       const label = document.createElement('label');
       label.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-1 rounded cursor-pointer truncate';
 
@@ -424,81 +648,73 @@ class TableFilterManager {
       checkbox.checked = this.draftFilterSelections.has(val);
       checkbox.className = 'filter-cb';
 
-      checkbox.onchange = (e) => {
-        if (e.target.checked) this.draftFilterSelections.add(val);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) this.draftFilterSelections.add(val);
         else this.draftFilterSelections.delete(val);
         this.updateSelectAllState();
-      };
+      });
 
-      label.appendChild(checkbox);
       const span = document.createElement('span');
       span.className = 'truncate';
-      span.innerText = val === '-' ? '(Blank)' : val;
-      label.appendChild(span);
+      span.textContent = val === '-' ? '(Blank)' : val;
 
-      this.containerEl.appendChild(label);
-    });
+      label.append(checkbox, span);
+      fragment.appendChild(label);
+    }
   }
 
-  _renderDateTree(uniqueValues) {
-    const searchVal = this.searchInputEl ? this.searchInputEl.value.trim().toLowerCase() : '';
-    const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
-    const monthNamesEn = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
+  #buildDateTreeFragment(fragment, uniqueValues) {
+    const searchVal = this.searchInputEl?.value.trim().toLowerCase() ?? '';
     const tree = {};
     const blanks = [];
 
-    uniqueValues.forEach(dateStr => {
+    for (const dateStr of uniqueValues) {
       if (dateStr === '-') {
         blanks.push('-');
-        return;
+        continue;
       }
 
       const d = new Date(dateStr);
-      if (isNaN(d.getTime())) {
+      if (Number.isNaN(d.getTime())) {
         blanks.push(dateStr);
-        return;
+        continue;
       }
 
       const year = d.getFullYear();
       const month = d.getMonth();
-
-      if (!tree[year]) tree[year] = {};
-      if (!tree[year][month]) tree[year][month] = [];
+      tree[year] ??= {};
+      tree[year][month] ??= [];
       tree[year][month].push(dateStr);
-    });
+    }
 
-    const years = Object.keys(tree).sort((a, b) => b - a);
+    const years = Object.keys(tree).map(Number).sort((a, b) => b - a);
 
-    years.forEach(year => {
+    for (const year of years) {
       const yearStr = String(year);
       const yearMatch = !searchVal || yearStr.includes(searchVal);
-
-      const months = Object.keys(tree[year]).sort((a, b) => b - a);
-      let yearHasMatchingMonth = false;
+      const months = Object.keys(tree[year]).map(Number).sort((a, b) => b - a);
       const validMonthsForYear = [];
 
-      months.forEach(monthIdx => {
-        const idName = monthNames[monthIdx].toLowerCase();
-        const enName = monthNamesEn[monthIdx].toLowerCase();
+      for (const monthIdx of months) {
+        const idName = TableFilterManager.#ID_MONTHS[monthIdx].toLowerCase();
+        const enName = TableFilterManager.#EN_MONTHS[monthIdx].toLowerCase();
         const monthMatch = !searchVal || idName.includes(searchVal) || enName.includes(searchVal);
 
-        const dates = tree[year][monthIdx].sort().reverse();
-        const matchingDates = dates.filter(isoDate => {
+        const dates = [...tree[year][monthIdx]].sort().reverse();
+        const matchingDates = dates.filter((isoDate) => {
           const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : isoDate;
           return !searchVal || yearMatch || monthMatch || isoDate.toLowerCase().includes(searchVal) || dayVal.includes(searchVal);
         });
 
         if (yearMatch || monthMatch || matchingDates.length > 0) {
-          yearHasMatchingMonth = true;
           validMonthsForYear.push({
             monthIdx,
             dates: yearMatch || monthMatch ? dates : matchingDates
           });
         }
-      });
+      }
 
-      if (!yearHasMatchingMonth) return;
+      if (validMonthsForYear.length === 0) continue;
 
       const yearDiv = document.createElement('div');
       yearDiv.className = 'space-y-1 mb-1 year-group';
@@ -506,35 +722,38 @@ class TableFilterManager {
       const yearHeader = document.createElement('div');
       yearHeader.className = 'flex items-center gap-1.5 p-1 rounded hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] text-xs font-bold cursor-pointer';
 
-      const yearToggle = document.createElement('span');
+      const isYearExpanded = Boolean(searchVal);
+      const yearToggle = document.createElement('button');
+      yearToggle.type = 'button';
+      yearToggle.setAttribute('aria-expanded', String(isYearExpanded));
       yearToggle.className = 'text-[9px] text-[#5f6368] transition-transform inline-block w-3 text-center';
-      const isYearExpanded = !!searchVal;
-      yearToggle.innerText = isYearExpanded ? '▼' : '▶';
+      yearToggle.textContent = isYearExpanded ? '▼' : '▶';
 
       const yearCb = document.createElement('input');
       yearCb.type = 'checkbox';
       yearCb.className = 'filter-cb year-cb';
 
       const yearLabel = document.createElement('span');
-      yearLabel.innerText = year;
+      yearLabel.textContent = yearStr;
 
-      yearHeader.appendChild(yearToggle);
-      yearHeader.appendChild(yearCb);
-      yearHeader.appendChild(yearLabel);
+      yearHeader.append(yearToggle, yearCb, yearLabel);
       yearDiv.appendChild(yearHeader);
 
       const monthsContainer = document.createElement('div');
       monthsContainer.className = `ml-3 pl-2.5 space-y-1 border-l border-[#dadce0] dark:border-[#3c4043] relative ${isYearExpanded ? '' : 'hidden'}`;
 
-      yearToggle.onclick = (e) => {
+      const toggleYearExpand = (e) => {
         e.stopPropagation();
         const isHidden = monthsContainer.classList.toggle('hidden');
-        yearToggle.innerText = isHidden ? '▶' : '▼';
+        yearToggle.textContent = isHidden ? '▶' : '▼';
+        yearToggle.setAttribute('aria-expanded', String(!isHidden));
       };
+      yearToggle.addEventListener('click', toggleYearExpand);
+      yearLabel.addEventListener('click', toggleYearExpand);
 
       const allYearDates = [];
 
-      validMonthsForYear.forEach(({ monthIdx, dates }) => {
+      for (const { monthIdx, dates } of validMonthsForYear) {
         allYearDates.push(...dates);
 
         const monthDiv = document.createElement('div');
@@ -543,32 +762,35 @@ class TableFilterManager {
         const monthHeader = document.createElement('div');
         monthHeader.className = 'flex items-center gap-1.5 p-0.5 rounded hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] text-[11px] font-medium cursor-pointer';
 
-        const monthToggle = document.createElement('span');
+        const monthToggle = document.createElement('button');
+        monthToggle.type = 'button';
+        monthToggle.setAttribute('aria-expanded', 'false');
         monthToggle.className = 'text-[9px] text-[#5f6368] transition-transform inline-block w-3 text-center';
-        monthToggle.innerText = '▶';
+        monthToggle.textContent = '▶';
 
         const monthCb = document.createElement('input');
         monthCb.type = 'checkbox';
         monthCb.className = 'filter-cb month-cb';
 
         const monthLabel = document.createElement('span');
-        monthLabel.innerText = monthNames[monthIdx];
+        monthLabel.textContent = TableFilterManager.#ID_MONTHS[monthIdx];
 
-        monthHeader.appendChild(monthToggle);
-        monthHeader.appendChild(monthCb);
-        monthHeader.appendChild(monthLabel);
+        monthHeader.append(monthToggle, monthCb, monthLabel);
         monthDiv.appendChild(monthHeader);
 
         const datesContainer = document.createElement('div');
         datesContainer.className = 'ml-3 pl-2.5 space-y-0.5 border-l border-dashed border-[#dadce0] dark:border-[#3c4043] relative hidden';
 
-        monthToggle.onclick = (e) => {
+        const toggleMonthExpand = (e) => {
           e.stopPropagation();
           const isHidden = datesContainer.classList.toggle('hidden');
-          monthToggle.innerText = isHidden ? '▶' : '▼';
+          monthToggle.textContent = isHidden ? '▶' : '▼';
+          monthToggle.setAttribute('aria-expanded', String(!isHidden));
         };
+        monthToggle.addEventListener('click', toggleMonthExpand);
+        monthLabel.addEventListener('click', toggleMonthExpand);
 
-        dates.forEach(isoDate => {
+        for (const isoDate of dates) {
           const dateLabel = document.createElement('label');
           dateLabel.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-0.5 rounded cursor-pointer truncate relative';
 
@@ -578,49 +800,53 @@ class TableFilterManager {
           dateCb.checked = this.draftFilterSelections.has(isoDate);
           dateCb.className = 'filter-cb date-leaf-cb';
 
-          dateCb.onchange = () => {
+          dateCb.addEventListener('change', () => {
             if (dateCb.checked) this.draftFilterSelections.add(isoDate);
             else this.draftFilterSelections.delete(isoDate);
-            this._syncDateTreeStates();
-          };
+            this.#syncDateTreeStates();
+          });
 
-          dateLabel.appendChild(dateCb);
           const span = document.createElement('span');
-          const dayVal = isoDate.includes('-') ? parseInt(isoDate.split('-')[2], 10) : isoDate;
-          span.innerText = dayVal;
+          const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : isoDate;
+          span.textContent = dayVal;
 
-          dateLabel.appendChild(span);
+          dateLabel.append(dateCb, span);
           datesContainer.appendChild(dateLabel);
-        });
+        }
 
-        monthCb.onchange = () => {
-          dates.forEach(d => {
+        monthCb.addEventListener('change', () => {
+          for (const d of dates) {
             if (monthCb.checked) this.draftFilterSelections.add(d);
             else this.draftFilterSelections.delete(d);
-          });
-          this._syncDateTreeStates();
-        };
+          }
+          this.#syncDateTreeStates();
+        });
 
         monthDiv.dataset.dates = JSON.stringify(dates);
         monthDiv.appendChild(datesContainer);
         monthsContainer.appendChild(monthDiv);
-      });
+      }
 
-      yearCb.onchange = () => {
-        allYearDates.forEach(d => {
+      yearCb.addEventListener('change', () => {
+        for (const d of allYearDates) {
           if (yearCb.checked) this.draftFilterSelections.add(d);
           else this.draftFilterSelections.delete(d);
-        });
-        this._syncDateTreeStates();
-      };
+        }
+        this.#syncDateTreeStates();
+      });
 
       yearDiv.dataset.dates = JSON.stringify(allYearDates);
       yearDiv.appendChild(monthsContainer);
-      this.containerEl.appendChild(yearDiv);
-    });
+      fragment.appendChild(yearDiv);
+    }
 
-    blanks.forEach(val => {
-      if (searchVal && val !== '-' && !val.toLowerCase().includes(searchVal)) return;
+    for (const val of blanks) {
+      if (searchVal && val === '-' && !('blank'.includes(searchVal) || '(blank)'.includes(searchVal) || searchVal === '-')) {
+        continue;
+      }
+      if (searchVal && val !== '-' && !val.toLowerCase().includes(searchVal)) {
+        continue;
+      }
 
       const label = document.createElement('label');
       label.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-1 rounded cursor-pointer truncate mt-1 border-t border-[#f1f3f4] dark:border-[#3c4043]';
@@ -631,28 +857,29 @@ class TableFilterManager {
       checkbox.checked = this.draftFilterSelections.has(val);
       checkbox.className = 'filter-cb date-leaf-cb';
 
-      checkbox.onchange = () => {
+      checkbox.addEventListener('change', () => {
         if (checkbox.checked) this.draftFilterSelections.add(val);
         else this.draftFilterSelections.delete(val);
-        this._syncDateTreeStates();
-      };
+        this.#syncDateTreeStates();
+      });
 
-      label.appendChild(checkbox);
       const span = document.createElement('span');
-      span.innerText = val === '-' ? '(Blank)' : val;
-      label.appendChild(span);
-      this.containerEl.appendChild(label);
-    });
+      span.textContent = val === '-' ? '(Blank)' : val;
+      label.append(checkbox, span);
+      fragment.appendChild(label);
+    }
 
-    this._syncDateTreeStates();
+    queueMicrotask(() => this.#syncDateTreeStates());
   }
 
-  _syncDateTreeStates() {
-    this.containerEl.querySelectorAll('div.month-group').forEach(groupEl => {
-      const dates = JSON.parse(groupEl.dataset.dates || '[]');
+  #syncDateTreeStates() {
+    if (!this.containerEl) return;
+
+    this.containerEl.querySelectorAll('div.month-group').forEach((groupEl) => {
+      const dates = JSON.parse(groupEl.dataset.dates ?? '[]');
       if (dates.length === 0) return;
 
-      const checkedCount = dates.filter(d => this.draftFilterSelections.has(d)).length;
+      const checkedCount = dates.filter((d) => this.draftFilterSelections.has(d)).length;
       const monthCb = groupEl.querySelector('.month-cb');
 
       if (monthCb) {
@@ -661,11 +888,11 @@ class TableFilterManager {
       }
     });
 
-    this.containerEl.querySelectorAll('div.year-group').forEach(yearDiv => {
-      const dates = JSON.parse(yearDiv.dataset.dates || '[]');
+    this.containerEl.querySelectorAll('div.year-group').forEach((yearDiv) => {
+      const dates = JSON.parse(yearDiv.dataset.dates ?? '[]');
       if (dates.length === 0) return;
 
-      const checkedCount = dates.filter(d => this.draftFilterSelections.has(d)).length;
+      const checkedCount = dates.filter((d) => this.draftFilterSelections.has(d)).length;
       const yearCb = yearDiv.querySelector('.year-cb');
 
       if (yearCb) {
@@ -674,7 +901,7 @@ class TableFilterManager {
       }
     });
 
-    this.containerEl.querySelectorAll('.date-leaf-cb').forEach(cb => {
+    this.containerEl.querySelectorAll('.date-leaf-cb').forEach((cb) => {
       cb.checked = this.draftFilterSelections.has(cb.value);
     });
 
@@ -683,7 +910,7 @@ class TableFilterManager {
 
   updateSelectAllState() {
     if (!this.selectAllCbEl) return;
-    const filteredValues = this._getFilteredValues();
+    const filteredValues = this.#getFilteredValues();
 
     if (filteredValues.length === 0) {
       this.selectAllCbEl.checked = false;
@@ -691,32 +918,34 @@ class TableFilterManager {
       return;
     }
 
-    const checkedCount = filteredValues.filter(val => this.draftFilterSelections.has(val)).length;
+    const checkedCount = filteredValues.filter((val) => this.draftFilterSelections.has(val)).length;
     this.selectAllCbEl.checked = checkedCount === filteredValues.length;
     this.selectAllCbEl.indeterminate = checkedCount > 0 && checkedCount < filteredValues.length;
   }
 
   toggleSelectAll(checked) {
-    const targetValues = this._getFilteredValues();
-    targetValues.forEach(val => {
+    const targetValues = this.#getFilteredValues();
+    for (const val of targetValues) {
       if (checked) this.draftFilterSelections.add(val);
       else this.draftFilterSelections.delete(val);
-    });
+    }
     this.renderCheckboxes();
   }
 
   clearColumn() {
+    if (!this.activeFilterColumn) return;
     delete this.filterSelections[this.activeFilterColumn];
-    this.draftFilterSelections = new Set(this.dbFilterOptions[this.activeFilterColumn] || []);
+    this.draftFilterSelections = new Set(this.dbFilterOptions[this.activeFilterColumn] ?? []);
     if (this.searchInputEl) this.searchInputEl.value = '';
     this.saveToSession();
     this.updateButtonStyles();
     this.renderCheckboxes();
-    if (typeof this.onFilterChange === 'function') this.onFilterChange();
+    this.onFilterChange?.(this.getActiveFilters());
   }
 
   applyFilter() {
-    const allOpts = this.dbFilterOptions[this.activeFilterColumn] || [];
+    if (!this.activeFilterColumn) return;
+    const allOpts = this.dbFilterOptions[this.activeFilterColumn] ?? [];
     if (this.draftFilterSelections.size === 0 || this.draftFilterSelections.size === allOpts.length) {
       delete this.filterSelections[this.activeFilterColumn];
     } else {
@@ -725,14 +954,17 @@ class TableFilterManager {
     this.saveToSession();
     this.updateButtonStyles();
     this.closePopover();
-    if (typeof this.onFilterChange === 'function') this.onFilterChange();
+    this.onFilterChange?.(this.getActiveFilters());
   }
 
-  closePopover() {
-    if (this.popoverEl) this.popoverEl.classList.add('hidden');
+  closePopover(restoreFocus = false) {
+    this.popoverEl?.classList.add('hidden');
+    this.lastTriggerEl?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) {
+      this.lastTriggerEl?.focus();
+    }
     this.activeFilterColumn = null;
   }
 }
 
-TableFilterManager._outsideClickBound = false;
-TableFilterManager._activeInstance = null;
+window.TableFilterManager = TableFilterManager;
