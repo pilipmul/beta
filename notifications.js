@@ -1,6 +1,6 @@
 /**
  * Djurnal Notification Manager (notifications.js)
- * Terintegrasi otomatis via header-template.js (Semua Modul) & dashboard.html (Top Header + Card Badges)
+ * Seluruh pencatatan notifikasi & status dibaca (read_by) terpusat penuh di tabel `notifications` Supabase
  */
 (function () {
   const NOTIF_SUPABASE_URL = "https://sfblelnbczlvykqemhtm.supabase.co";
@@ -9,7 +9,6 @@
   let sbClient = null;
   let currentUser = null;
   let notifList = [];
-  let taskReminders = [];
 
   function initClient() {
     if (window._supabase) return window._supabase;
@@ -57,70 +56,75 @@
 
   function hasModuleAccess(u, modKey) {
     const level = getResolvedModuleLevel(u, modKey);
-    // Modul privat 'task' hanya untuk akses Write ('W')
     if (modKey === "task") return level === "W";
     return level === "R" || level === "W";
   }
 
-  // Pemetaan users.position & bo ke tag PIC Event & RKM (huruf kecil)
+  // Pemetaan PIC:
+  // - 'me' / 'engineering' -> engineer
+  // - 'cs' / 'cleaning' -> cleaner
+  // - 'security' -> security
+  // - 'all' -> semua divisi
   function getUserPicTags(u) {
     if (!u) return [];
     if (isSuperAdminUser(u)) return ["all"];
 
     const tags = new Set(["all"]);
-    const pos = (u.position || "").toLowerCase().trim();
-    const bo = (u.bo || "").toLowerCase().trim();
+    const roleText = [u.position, u.divisi, u.division, u.role]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase()
+      .trim();
 
-    // Engineering <-> ME (RKM) & engineering (Event)
-    if (pos.includes("engineer") || pos.includes("teknisi") || pos.includes("technician") || pos === "me") {
-      tags.add("engineering");
+    // 1. position = 'engineer' -> melihat 'me' & 'engineering'
+    if (
+      roleText.includes("engineer") ||
+      roleText.includes("teknisi") ||
+      roleText.includes("technician") ||
+      /\bme\b/.test(roleText)
+    ) {
       tags.add("me");
+      tags.add("engineering");
+      tags.add("tim engineering");
     }
 
-    // Cleaning <-> cleaning (Event)
-    if (pos.includes("clean")) {
+    // 2. position = 'cleaner' -> melihat 'cleaning' & 'cs'
+    if (roleText.includes("clean")) {
       tags.add("cleaning");
+      tags.add("tim cleaning");
+      tags.add("cs");
     }
 
-    // Security <-> security (Event & RKM)
-    if (pos.includes("security") || pos.includes("satpam")) {
+    // 3. position = 'security' -> melihat 'security'
+    if (roleText.includes("security") || roleText.includes("satpam")) {
       tags.add("security");
+      tags.add("tim security");
     }
 
-    // General Affairs / Admin / TCBU <-> ga (RKM)
-    if (pos.includes("ga") || pos.includes("general affair") || pos.includes("admin") || bo === "tcbu") {
-      tags.add("ga");
-    }
-
-    // Tenant Relation <-> tro (RKM)
-    if (pos.includes("tro") || pos.includes("tenant")) {
-      tags.add("tro");
-    }
-
-    // Head Ops <-> head ops. (RKM)
-    if (pos.includes("head ops") || pos.includes("building manager")) {
-      tags.add("head ops.");
-    }
-
-    // Finance <-> fa & head fa (RKM)
-    if (pos.includes("head fa")) {
+    // 4. position = 'income' -> melihat 'fa', 'head fa', 'kasir'
+    if (
+      roleText.includes("income") ||
+      roleText.includes("kasir") ||
+      roleText.includes("cashier") ||
+      /\bfa\b/.test(roleText) ||
+      roleText.includes("finance")
+    ) {
+      tags.add("fa");
       tags.add("head fa");
-      tags.add("fa");
-    } else if (pos.includes("fa") || pos.includes("finance") || pos.includes("accounting")) {
-      tags.add("fa");
+      tags.add("kasir");
     }
 
-    // CS, Kasir, Marketing
-    if (pos.includes("cs") || pos.includes("customer")) tags.add("cs");
-    if (pos.includes("kasir") || pos.includes("cashier")) tags.add("kasir");
-    if (pos.includes("mkt") || pos.includes("marketing")) tags.add("mkt");
-
-    // Officer (pengawas operasional lintas divisi)
-    if (pos.includes("officer")) {
+    // 5. position = 'officer' -> koordinator lintas divisi & admin RKM/Event
+    if (roleText.includes("officer")) {
       tags.add("cleaning");
       tags.add("engineering");
       tags.add("security");
       tags.add("me");
+      tags.add("ga");
+      tags.add("tro");
+      tags.add("cs");
+      tags.add("mkt");
+      tags.add("head ops.");
     }
 
     return Array.from(tags);
@@ -133,22 +137,37 @@
     // Jangan tampilkan notifikasi yang dibuat oleh user itu sendiri
     if (n.created_by && n.created_by.toLowerCase() === userName.toLowerCase()) return false;
 
+    // Filter khusus modul Task (privat per PIC, Super Admin melihat semua)
+    if (n.module === "task") {
+      if (!hasModuleAccess(currentUser, "task")) return false;
+      if (isSuperAdminUser(currentUser)) return true;
+      return (n.target_user || "").trim().toLowerCase() === userName.toLowerCase();
+    }
+
     // Blokir jika user tidak punya hak akses ke modul terkait
     if (n.module === "event" && !hasModuleAccess(currentUser, "event")) return false;
     if (n.module === "rkm" && !hasModuleAccess(currentUser, "rkm")) return false;
 
     if (isSuperAdminUser(currentUser)) return true;
 
-    // Filter cabang BO (untuk Event)
+    // Filter cabang BO (berlaku untuk Event & RKM):
+    // - user bo 'pbc' hanya melihat 'pbc'
+    // - user bo 'pbm' hanya melihat 'pbm'
+    // - user bo 'tcbu' melihat 'pbc' dan 'pbm'
     const userBo = (currentUser.bo || "").toLowerCase().trim();
-    if (n.target_bo && n.target_bo !== "all" && userBo !== "tcbu" && n.target_bo !== userBo) {
+    const notifBo = (n.target_bo || "all").toLowerCase().trim();
+    if (notifBo !== "all" && userBo !== "tcbu" && notifBo !== userBo) {
       return false;
     }
 
     // Filter kesesuaian PIC / Divisi
     const userTags = getUserPicTags(currentUser);
-    const targetPics = Array.isArray(n.target_pics) ? n.target_pics.map((p) => String(p).toLowerCase()) : [];
-    return targetPics.some((pic) => userTags.includes(pic));
+    const targetPics = Array.isArray(n.target_pics) ? n.target_pics.map((p) => String(p).toLowerCase().trim()) : [];
+    return targetPics.some((pic) =>
+      userTags.includes(pic) ||
+      (pic.includes("engineer") && userTags.includes("me")) ||
+      (pic === "me" && userTags.includes("engineering"))
+    );
   }
 
   function isUnread(n) {
@@ -169,7 +188,7 @@
     `;
   }
 
-function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm:h-5") {
+  function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm:h-5") {
     return `
       <button type="button" id="djurnalNotifBtn" title="Notifikasi" class="relative transition-all flex items-center justify-center cursor-pointer ${btnStyleClass}">
         <svg class="${iconSizeClass} text-amber-500 dark:text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -197,11 +216,10 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
     } else {
       ddEl.style.left = "auto";
       ddEl.style.right = `${rightPos}px`;
-      ddEl.style.width = "24rem"; // 384px (w-96)
+      ddEl.style.width = "24rem";
     }
   }
 
-  // Render Ikon Lonceng + Panel Dropdown (Proporsional & Anti-Terpotong di Semua Halaman)
   function injectBellUI() {
     if (document.getElementById("djurnalNotifBtn")) return;
 
@@ -212,7 +230,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
     );
 
     if (topHamburger && topHamburger.parentElement) {
-      // 1. HALAMAN DENGAN #hamburgerBtn (Dashboard, Event, RKM, dll.)
       const isDarkHeader = Boolean(topHamburger.closest("header.bg-slate-900"));
       const btnStyleClass = isDarkHeader
         ? "p-1.5 sm:p-2 rounded-lg sm:rounded-xl border bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white"
@@ -225,7 +242,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
 
       topHamburger.parentElement.parentNode.insertBefore(wrapper, topHamburger.parentElement);
     } else if (tasksControls) {
-      // 2. HALAMAN TASKS.HTML (.header-controls -> tinggi 32px pill bulat selaras dengan Cari tugas & Due)
       const btnStyleClass = "w-8 h-8 rounded-full border border-[var(--border-color)] bg-[var(--input-bg)] hover:bg-[var(--hover-color)]";
       const wrapper = document.createElement("div");
       wrapper.id = "djurnalNotifWrapper";
@@ -234,7 +250,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
 
       tasksControls.appendChild(wrapper);
     } else if (pageHeader) {
-      // 3. HALAMAN DENGAN TAG <header> LAINNYA
       const isDarkHeader = pageHeader.classList.contains("bg-slate-900");
       const btnStyleClass = isDarkHeader
         ? "p-1.5 sm:p-2 rounded-lg sm:rounded-xl border bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white"
@@ -254,7 +269,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
         headerRow.appendChild(wrapper);
       }
     } else {
-      // 4. FALLBACK POJOK KANAN ATAS
       const btnStyleClass = "p-2 rounded-xl border bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 shadow-xs";
       const wrapper = document.createElement("div");
       wrapper.id = "djurnalNotifWrapper";
@@ -263,7 +277,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
       document.body.appendChild(wrapper);
     }
 
-    // Tempel panel dropdown langsung di document.body agar tidak pernah terpotong overflow parent
     const drawer = document.createElement("div");
     drawer.id = "djurnalNotifDropdown";
     drawer.className = "hidden fixed bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden z-[10050] text-slate-800 dark:text-slate-100";
@@ -302,12 +315,13 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
     if (!sbClient || !currentUser) return;
 
     try {
-      // 1. Ambil notifikasi Event & RKM dari tabel notifications
+      await sbClient.rpc("fn_sync_due_task_notifications");
+
       const { data: notifs, error } = await sbClient
         .from("notifications")
         .select("*")
         .order("created_at", { ascending: false })
-        .limit(40);
+        .limit(60);
 
       if (error) {
         console.warn("Supabase notifications error:", error.message);
@@ -315,38 +329,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
       }
 
       notifList = (notifs || []).filter(isNotifRelevant);
-
-      // 2. Pengingat Tasks Privat (due <= hari ini & belum selesai)
-      taskReminders = [];
-      if (hasModuleAccess(currentUser, "task")) {
-        const userName = (currentUser.nama || currentUser.username || "").trim();
-        const todayStr = new Date().toISOString().split("T")[0];
-
-        let taskQuery = sbClient
-          .from("task")
-          .select("id, title, due, completed, pic")
-          .eq("completed", false)
-          .not("due", "is", null)
-          .lte("due", todayStr);
-
-        if (!isSuperAdminUser(currentUser)) {
-          taskQuery = taskQuery.eq("pic", userName);
-        }
-
-        const { data: dueTasks } = await taskQuery;
-        taskReminders = (dueTasks || []).map((t) => ({
-          id: "task-" + t.id,
-          module: "task",
-          reference_id: t.id,
-          target_bo: "all",
-          priority: t.due < todayStr ? "High" : "Medium",
-          title: t.due < todayStr ? `Task Terlewat (${t.due})` : "Task Jatuh Tempo Hari Ini",
-          message: t.title,
-          isTaskReminder: true,
-          unread: true
-        }));
-      }
-
       renderNotificationUI();
     } catch (err) {
       console.warn("Gagal memuat notifikasi:", err);
@@ -362,7 +344,7 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
 
   function renderNotificationUI() {
     const unreadNotifs = notifList.filter(isUnread);
-    const totalUnread = unreadNotifs.length + taskReminders.length;
+    const totalUnread = unreadNotifs.length;
 
     const badgeEl = document.getElementById("djurnalNotifBadge");
     if (badgeEl) {
@@ -370,26 +352,28 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
       badgeEl.classList.toggle("hidden", totalUnread === 0);
     }
 
-    // Update Badge pada Kartu Modul di dashboard.html
     updateDashboardCardBadge("event", unreadNotifs.filter((n) => n.module === "event").length, "Baru");
     updateDashboardCardBadge("RKM", unreadNotifs.filter((n) => n.module === "rkm").length, "Baru");
-    updateDashboardCardBadge("tasks", taskReminders.length, "Due");
+    updateDashboardCardBadge("tasks", unreadNotifs.filter((n) => n.module === "task").length, "Due");
 
     const listContainer = document.getElementById("djurnalNotifList");
     if (!listContainer) return;
 
-    const combined = [
-      ...taskReminders,
-      ...notifList.map((n) => ({ ...n, unread: isUnread(n) }))
-    ];
+    const sorted = [...notifList].sort((a, b) => {
+      const uA = isUnread(a) ? 0 : 1;
+      const uB = isUnread(b) ? 0 : 1;
+      if (uA !== uB) return uA - uB;
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    });
 
-    if (combined.length === 0) {
+    if (sorted.length === 0) {
       listContainer.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Tidak ada notifikasi baru.</div>`;
       return;
     }
 
-    listContainer.innerHTML = combined
+    listContainer.innerHTML = sorted
       .map((item) => {
+        const unread = isUnread(item);
         const modLabel = item.module === "event" ? "EVENT" : item.module === "rkm" ? "RKM" : "TASK";
         const modColor =
           item.module === "event"
@@ -398,17 +382,17 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
             ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
             : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300";
 
-        const bgUnread = item.unread ? "bg-blue-50/60 dark:bg-blue-950/30" : "opacity-75";
+        const bgUnread = unread ? "bg-blue-50/60 dark:bg-blue-950/30" : "opacity-75";
         const safeBo = encodeURIComponent(item.target_bo || "all");
 
         return `
-          <div onclick="window.handleNotifClick('${item.id}', '${item.module}', '${encodeURIComponent(item.reference_id)}', ${Boolean(item.isTaskReminder)}, '${safeBo}')"
+          <div onclick="window.handleNotifClick('${item.id}', '${item.module}', '${encodeURIComponent(item.reference_id)}', '${safeBo}')"
                class="px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer transition flex items-start gap-2.5 ${bgUnread}">
             <span class="mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${modColor}">${modLabel}</span>
             <div class="min-w-0 flex-1">
               <div class="flex items-center justify-between gap-2">
                 <p class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${escapeNotifHtml(item.title)}</p>
-                ${item.unread ? '<span class="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>' : ""}
+                ${unread ? '<span class="w-2 h-2 rounded-full bg-blue-600 shrink-0"></span>' : ""}
               </div>
               <p class="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">${escapeNotifHtml(item.message)}</p>
             </div>
@@ -439,23 +423,25 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
     badge.textContent = `${count} ${suffix}`;
   }
 
-  // Klik item notifikasi -> Tandai dibaca & Deep Link ke case terkait
-  window.handleNotifClick = async function (notifId, moduleName, encodedRefId, isTaskReminder, encodedBo) {
+  window.handleNotifClick = async function (notifId, moduleName, encodedRefId, encodedBo) {
     const refId = decodeURIComponent(encodedRefId);
     const targetBo = decodeURIComponent(encodedBo || "all").toLowerCase();
     const userName = (currentUser?.nama || currentUser?.username || "").trim();
 
-    if (!isTaskReminder && sbClient) {
+    if (sbClient) {
       const target = notifList.find((n) => String(n.id) === String(notifId));
       if (target && isUnread(target)) {
         const updatedReaders = [...(Array.isArray(target.read_by) ? target.read_by : []), userName];
         target.read_by = updatedReaders;
-        await sbClient.from("notifications").update({ read_by: updatedReaders }).eq("id", notifId);
+        await sbClient.from("notifications").update({ read_by: updatedReaders }).eq("id", target.id);
       }
     }
 
     if (moduleName === "event" && (targetBo === "pbc" || targetBo === "pbm")) {
       sessionStorage.setItem("event_activeBo", targetBo);
+    }
+    if (moduleName === "rkm" && (targetBo === "pbc" || targetBo === "pbm")) {
+      sessionStorage.setItem("rkm_activeBo", targetBo);
     }
 
     const userParam = `user=${encodeURIComponent(userName)}`;
@@ -474,16 +460,24 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
     if (!sbClient || !currentUser) return;
     const userName = (currentUser.nama || currentUser.username || "").trim();
     const unreads = notifList.filter(isUnread);
+    if (unreads.length === 0) return;
 
     for (const n of unreads) {
-      const updatedReaders = [...(Array.isArray(n.read_by) ? n.read_by : []), userName];
-      n.read_by = updatedReaders;
-      await sbClient.from("notifications").update({ read_by: updatedReaders }).eq("id", n.id);
+      n.read_by = [...(Array.isArray(n.read_by) ? n.read_by : []), userName];
     }
     renderNotificationUI();
+
+    for (const n of unreads) {
+      const { error } = await sbClient
+        .from("notifications")
+        .update({ read_by: n.read_by })
+        .eq("id", n.id);
+      if (error) {
+        console.warn("Gagal update read_by:", error.message);
+      }
+    }
   }
 
-  // Deep Link Receiver: Otomatis buka / sorot case saat tiba di halaman modul (?open_id=...)
   function checkDeepLinkOnModuleLoad() {
     const params = new URLSearchParams(window.location.search);
     const openId = params.get("open_id");
@@ -501,7 +495,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
         return;
       }
 
-      // 1. Modul Event
       if (typeof window.openModalForId === "function" && typeof rawDataMap !== "undefined" && rawDataMap.size > 0) {
         const numId = Number(openId);
         if (rawDataMap.has(numId) || rawDataMap.has(openId)) {
@@ -510,7 +503,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
         }
       }
 
-      // 2. Modul RKM
       if (typeof window.openModal === "function" && typeof allMasterData !== "undefined" && allMasterData.length > 0) {
         const tr = document.querySelector(`tr[data-id="${openId}"]`);
         if (tr) {
@@ -521,7 +513,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
         }
       }
 
-      // 3. Modul Tasks
       if (typeof window.openDetailPanel === "function" && typeof localTasks !== "undefined" && localTasks.length > 0) {
         const found = localTasks.find((t) => String(t.id) === String(openId));
         if (found) {
@@ -546,7 +537,6 @@ function buildTopBellInnerHtml(btnStyleClass, iconSizeClass = "w-4 h-4 sm:w-5 sm
     loadAllNotifications();
     checkDeepLinkOnModuleLoad();
 
-    // Muat ulang sekali setelah 1.5 detik untuk menangkap pembaruan sesi dari initDashboard()
     setTimeout(loadAllNotifications, 1500);
 
     sbClient

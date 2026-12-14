@@ -20,15 +20,26 @@ let rawDataMap = new Map();
 // INSTANCE TABLE FILTER MANAGER
 let tableFilter;
 
-// PEMBACAAN DATA USER DARI STORAGE
+// PEMBACAAN DATA USER & CABANG BO DARI STORAGE
 let usernameFromStorage = "Tamu";
+let userRawBo = "pbc";
+let isSuperAdmin = false;
+
 try {
   const rawSession = localStorage.getItem("user") || sessionStorage.getItem("user");
   if (rawSession) {
     const userSession = JSON.parse(rawSession);
     const uData = userSession.data || userSession;
-    if (uData && (uData.nama || uData.username)) {
-      usernameFromStorage = uData.nama || uData.username;
+    if (uData) {
+      if (uData.nama || uData.username) {
+        usernameFromStorage = uData.nama || uData.username;
+      }
+      if (usernameFromStorage.trim().toLowerCase() === "dede hidayat") {
+        isSuperAdmin = true;
+      }
+      if (uData.bo) {
+        userRawBo = String(uData.bo).trim().toLowerCase();
+      }
     }
   }
 } catch (err) {
@@ -36,27 +47,59 @@ try {
 }
 
 const CURRENT_USER = usernameFromStorage;
+const CAN_SWITCH_BO = isSuperAdmin || userRawBo === "tcbu";
 
-function canWriteRkm() {
-  if (typeof window.canWriteModule === 'function') {
-    return window.canWriteModule('rkm');
-  }
-  return window.rkmAccessLevel === 'W';
+// Penentuan activeBo awal (memperhatikan sessionStorage dari klik notifikasi jika TCBU)
+let activeBo = "pbc";
+if (!CAN_SWITCH_BO) {
+  activeBo = userRawBo === "pbm" ? "pbm" : "pbc";
+} else {
+  const savedBo = (sessionStorage.getItem("rkm_activeBo") || "").toLowerCase();
+  activeBo = savedBo === "pbm" ? "pbm" : "pbc";
 }
 
-let globalSearchQuery = sessionStorage.getItem('rkm_globalSearchQuery') || '';
-let sortConfig = JSON.parse(sessionStorage.getItem('rkm_sortConfig')) || { column: null, direction: null };
+function canWriteRkm() {
+  if (isSuperAdmin) return true;
+  if (typeof window.canWriteModule === "function") {
+    return window.canWriteModule("rkm");
+  }
+  return window.rkmAccessLevel === "W";
+}
+
+let globalSearchQuery = sessionStorage.getItem("rkm_globalSearchQuery") || "";
+let sortConfig = JSON.parse(sessionStorage.getItem("rkm_sortConfig")) || { column: null, direction: null };
+
+function updateHeaderBoTitle() {
+  const titleEl = document.getElementById("rkmPageTitle");
+  if (titleEl) {
+    titleEl.innerText = `Rencana Kerja Mingguan — ${activeBo.toUpperCase()}`;
+  }
+}
+
+function switchActiveBo(targetBo) {
+  if (!CAN_SWITCH_BO) return;
+  const norm = String(targetBo || "").toLowerCase();
+  if (norm !== "pbc" && norm !== "pbm") return;
+  if (activeBo === norm) return;
+
+  activeBo = norm;
+  sessionStorage.setItem("rkm_activeBo", activeBo);
+  currentPage = 1;
+  updateHeaderBoTitle();
+  renderHamburgerMenuContent();
+  processAndRenderData();
+}
 
 function initTableFilter() {
   tableFilter = new TableFilterManager({
     tableName: TABLE_NAME,
     supabaseClient: _supabase,
-    columns: ['Tanggal', 'Type', 'Sumber', 'Case', 'PIC', 'Update', 'Target', 'Status'],
-    dateColumns: ['Tanggal', 'tanggal'],
+    columns: ["Tanggal", "Type", "Sumber", "Case", "PIC", "Update", "Target", "Status"],
+    dateColumns: ["Tanggal", "tanggal"],
     numericColumns: [],
     jsonbColumns: [],
-    splitColumns: { PIC: ',' },
-    storageKey: 'rkm_filterSelections',
+    splitColumns: { PIC: "," },
+    storageKey: "rkm_filterSelections",
     globalSearchQuery: globalSearchQuery,
     onFilterChange: () => {
       currentPage = 1;
@@ -67,71 +110,99 @@ function initTableFilter() {
 }
 
 function saveStateToSession() {
-  sessionStorage.setItem('rkm_globalSearchQuery', tableFilter ? tableFilter.globalSearchQuery : globalSearchQuery);
-  sessionStorage.setItem('rkm_sortConfig', JSON.stringify(sortConfig));
+  sessionStorage.setItem("rkm_globalSearchQuery", tableFilter ? tableFilter.globalSearchQuery : globalSearchQuery);
+  sessionStorage.setItem("rkm_sortConfig", JSON.stringify(sortConfig));
   if (tableFilter) tableFilter.saveToSession();
 }
 
 function toggleHamburgerMenu(e) {
   if (e) e.stopPropagation();
-  const dropdown = document.getElementById('customDropdownMenu');
-  const container = document.getElementById('custom-hamburger-content');
+  const dropdown = document.getElementById("customDropdownMenu");
+  const container = document.getElementById("custom-hamburger-content");
   if (!dropdown) return;
 
-  if (container && (!container.innerHTML || container.innerHTML.trim() === '')) {
+  if (container) {
     renderHamburgerMenuContent();
   }
-  dropdown.classList.toggle('hidden');
+  dropdown.classList.toggle("hidden");
 }
 
 function renderHamburgerMenuContent() {
-  const container = document.getElementById('custom-hamburger-content');
+  const container = document.getElementById("custom-hamburger-content");
   if (!container) return;
 
   const items = [];
+
+  // Toggle PBC / PBM khusus user TCBU & Super Admin
+  if (CAN_SWITCH_BO) {
+    items.push(`
+      <div class="px-3 py-2 border-b border-[#dadce0] dark:border-[#3c4043]">
+        <div class="grid grid-cols-2 gap-1 bg-[#f1f3f4] dark:bg-[#1e1e1e] p-1 rounded-lg">
+          <button type="button" onclick="switchActiveBo('pbc'); toggleHamburgerMenu();"
+            class="py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+              activeBo === "pbc"
+                ? "bg-[#1a73e8] text-white shadow-xs"
+                : "text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white"
+            }">
+            PBC
+          </button>
+          <button type="button" onclick="switchActiveBo('pbm'); toggleHamburgerMenu();"
+            class="py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+              activeBo === "pbm"
+                ? "bg-[#1a73e8] text-white shadow-xs"
+                : "text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white"
+            }">
+            PBM
+          </button>
+        </div>
+      </div>
+    `);
+  }
+
   if (canWriteRkm()) {
     items.push(`
-      <button onclick="openModal(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
+      <button type="button" onclick="openModal(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
         <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-        <span>New Agenda</span>
+        <span>New Agenda (${activeBo.toUpperCase()})</span>
       </button>
     `);
   }
 
-  const borderClass = items.length > 0 ? 'border-t border-[#dadce0] dark:border-[#3c4043]' : '';
+  const borderClass = canWriteRkm() ? "border-t border-[#dadce0] dark:border-[#3c4043]" : "";
 
   items.push(`
-    <button onclick="exportToPDF(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer ${borderClass}">
+    <button type="button" onclick="exportToPDF(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer ${borderClass}">
       <svg class="w-4 h-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
       <span>Export PDF</span>
     </button>
   `);
 
-  container.innerHTML = items.join('');
+  container.innerHTML = items.join("");
 }
 
 function escapeHtml(str) {
-  if (!str) return '';
+  if (str === null || str === undefined) return "";
   return String(str)
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
-    .replace(/'/g, '');
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">")
+    .replace(/"/g, "")
+    .replace(/'/g, "'");
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   initTableFilter();
+  updateHeaderBoTitle();
 
   if (!canWriteRkm()) {
-    const badge = document.getElementById('readOnlyBadge');
-    if (badge) badge.classList.remove('hidden');
+    const badge = document.getElementById("readOnlyBadge");
+    if (badge) badge.classList.remove("hidden");
   }
 
   const hamburgerMenuOptions = [];
   if (canWriteRkm()) {
     hamburgerMenuOptions.push({
-      label: "New Agenda",
+      label: `New Agenda (${activeBo.toUpperCase()})`,
       icon: `<svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
       onClick: "openModal()"
     });
@@ -143,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
     onClick: "exportToPDF()"
   });
 
-  if (typeof renderHeader === 'function') {
+  if (typeof renderHeader === "function") {
     renderHeader({
       subtitle: "Rapat Kerja Mingguan",
       hamburgerItems: hamburgerMenuOptions
@@ -153,34 +224,34 @@ document.addEventListener("DOMContentLoaded", () => {
   renderHamburgerMenuContent();
 
   if (globalSearchQuery) {
-    const searchInput = document.getElementById('globalSearchInput');
-    const btnClear = document.getElementById('btnClearSearch');
+    const searchInput = document.getElementById("globalSearchInput");
+    const btnClear = document.getElementById("btnClearSearch");
     if (searchInput) searchInput.value = globalSearchQuery;
-    if (btnClear) btnClear.classList.remove('hidden');
+    if (btnClear) btnClear.classList.remove("hidden");
   }
 
   fetchTableData();
 
   _supabase
-    .channel('public:rkm')
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: TABLE_NAME }, (payload) => {
+    .channel("public:rkm")
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: TABLE_NAME }, (payload) => {
       updateSingleRowInDOM(payload.new);
     })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: TABLE_NAME }, () => {
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: TABLE_NAME }, () => {
       fetchTableData();
     })
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: TABLE_NAME }, () => {
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: TABLE_NAME }, () => {
       fetchTableData();
     })
     .subscribe();
 });
 
-document.addEventListener('click', (e) => {
-  const dropdown = document.getElementById('customDropdownMenu');
-  const btn = document.getElementById('hamburgerBtn');
-  if (dropdown && !dropdown.classList.contains('hidden')) {
+document.addEventListener("click", (e) => {
+  const dropdown = document.getElementById("customDropdownMenu");
+  const btn = document.getElementById("hamburgerBtn");
+  if (dropdown && !dropdown.classList.contains("hidden")) {
     if (!dropdown.contains(e.target) && !btn?.contains(e.target)) {
-      dropdown.classList.add('hidden');
+      dropdown.classList.add("hidden");
     }
   }
 });
@@ -191,7 +262,7 @@ function focusPicInput() {
 
 function handlePicSelect(input) {
   const val = input.value.trim();
-  const match = VALID_PICS.find(p => p.toLowerCase() === val.toLowerCase());
+  const match = VALID_PICS.find((p) => p.toLowerCase() === val.toLowerCase());
 
   if (match) {
     if (!selectedPicsArray.includes(match)) {
@@ -203,7 +274,7 @@ function handlePicSelect(input) {
 }
 
 function removePic(picName) {
-  selectedPicsArray = selectedPicsArray.filter(p => p !== picName);
+  selectedPicsArray = selectedPicsArray.filter((p) => p !== picName);
   renderPicTags();
 }
 
@@ -211,12 +282,12 @@ function renderPicTags() {
   const container = document.getElementById("picTagContainer");
   const inputSearch = document.getElementById("inpPicSearch");
 
-  container.querySelectorAll(".pic-tag").forEach(el => el.remove());
+  container.querySelectorAll(".pic-tag").forEach((el) => el.remove());
 
-  selectedPicsArray.forEach(pic => {
+  selectedPicsArray.forEach((pic) => {
     const tag = document.createElement("span");
     tag.className = "pic-tag dark:bg-blue-900/40 dark:text-blue-300 dark:border-blue-800";
-    tag.innerHTML = `${pic} <span class="btn-remove" onclick="removePic('${pic}')">×</span>`;
+    tag.innerHTML = `${escapeHtml(pic)} <span class="btn-remove" onclick="removePic('${escapeHtml(pic)}')">×</span>`;
     container.insertBefore(tag, inputSearch);
   });
 
@@ -227,15 +298,15 @@ function renderPicTags() {
 
 function handleSearchInput(input) {
   const val = input.value;
-  const btnClear = document.getElementById('btnClearSearch');
+  const btnClear = document.getElementById("btnClearSearch");
   if (btnClear) {
-    btnClear.classList.toggle('hidden', val.trim() === '');
+    btnClear.classList.toggle("hidden", val.trim() === "");
   }
 }
 
 function triggerGlobalSearch() {
-  const input = document.getElementById('globalSearchInput');
-  globalSearchQuery = input ? input.value.trim() : '';
+  const input = document.getElementById("globalSearchInput");
+  globalSearchQuery = input ? input.value.trim() : "";
   if (tableFilter) tableFilter.globalSearchQuery = globalSearchQuery;
   currentPage = 1;
   saveStateToSession();
@@ -243,34 +314,49 @@ function triggerGlobalSearch() {
 }
 
 function clearGlobalSearch() {
-  const input = document.getElementById('globalSearchInput');
-  if (input) input.value = '';
-  document.getElementById('btnClearSearch')?.classList.add('hidden');
-  globalSearchQuery = '';
-  if (tableFilter) tableFilter.globalSearchQuery = '';
+  const input = document.getElementById("globalSearchInput");
+  if (input) input.value = "";
+  document.getElementById("btnClearSearch")?.classList.add("hidden");
+  globalSearchQuery = "";
+  if (tableFilter) tableFilter.globalSearchQuery = "";
   currentPage = 1;
   saveStateToSession();
   processAndRenderData();
 }
 
+function getBoScopedData() {
+  return allMasterData.filter((item) => {
+    const itemBo = String(item.bo || "pbc").trim().toLowerCase();
+    return itemBo === activeBo;
+  });
+}
+
 function processAndRenderData() {
-  let result = [...allMasterData];
+  let result = getBoScopedData();
 
   // Global search filtering
-  if (globalSearchQuery !== '') {
+  if (globalSearchQuery !== "") {
     const q = globalSearchQuery.toLowerCase();
-    result = result.filter(item => {
-      const tanggal = String(item.Tanggal || item.tanggal || '').toLowerCase();
-      const type = String(item.Type || item.type || '').toLowerCase();
-      const sumber = String(item.Sumber || item.sumber || '').toLowerCase();
-      const caseTxt = String(item.Case || item.case || '').toLowerCase();
-      const pic = String(item.PIC || item.pic || '').toLowerCase();
-      const update = String(item.Update || item.update || '').toLowerCase();
-      const target = String(item.Target || item.target || '').toLowerCase();
-      const status = String(item.Status || item.status || '').toLowerCase();
+    result = result.filter((item) => {
+      const tanggal = String(item.Tanggal || item.tanggal || "").toLowerCase();
+      const type = String(item.Type || item.type || "").toLowerCase();
+      const sumber = String(item.Sumber || item.sumber || "").toLowerCase();
+      const caseTxt = String(item.Case || item.case || "").toLowerCase();
+      const pic = String(item.PIC || item.pic || "").toLowerCase();
+      const update = String(item.Update || item.update || "").toLowerCase();
+      const target = String(item.Target || item.target || "").toLowerCase();
+      const status = String(item.Status || item.status || "").toLowerCase();
 
-      return tanggal.includes(q) || type.includes(q) || sumber.includes(q) || caseTxt.includes(q) || 
-             pic.includes(q) || update.includes(q) || target.includes(q) || status.includes(q);
+      return (
+        tanggal.includes(q) ||
+        type.includes(q) ||
+        sumber.includes(q) ||
+        caseTxt.includes(q) ||
+        pic.includes(q) ||
+        update.includes(q) ||
+        target.includes(q) ||
+        status.includes(q)
+      );
     });
   }
 
@@ -280,11 +366,11 @@ function processAndRenderData() {
     for (const colKey in filters) {
       const selectedSet = filters[colKey];
       if (selectedSet && selectedSet.size > 0) {
-        result = result.filter(item => {
-          const val = item[colKey] !== null && item[colKey] !== undefined && item[colKey] !== '' ? String(item[colKey]) : '-';
-          if (colKey === 'PIC') {
-            const rowPics = val === '-' ? ['-'] : val.split(',').map(p => p.trim()).filter(Boolean);
-            return Array.from(selectedSet).some(selectedPic => rowPics.includes(selectedPic));
+        result = result.filter((item) => {
+          const val = item[colKey] !== null && item[colKey] !== undefined && item[colKey] !== "" ? String(item[colKey]) : "-";
+          if (colKey === "PIC") {
+            const rowPics = val === "-" ? ["-"] : val.split(",").map((p) => p.trim()).filter(Boolean);
+            return Array.from(selectedSet).some((selectedPic) => rowPics.includes(selectedPic));
           }
           return selectedSet.has(val);
         });
@@ -295,14 +381,14 @@ function processAndRenderData() {
   // Sorting
   if (sortConfig.column && sortConfig.direction) {
     const col = sortConfig.column;
-    const dir = sortConfig.direction === 'asc' ? 1 : -1;
+    const dir = sortConfig.direction === "asc" ? 1 : -1;
     result.sort((a, b) => {
-      const valA = String(a[col] || '').toLowerCase();
-      const valB = String(b[col] || '').toLowerCase();
+      const valA = String(a[col] || "").toLowerCase();
+      const valB = String(b[col] || "").toLowerCase();
       return valA.localeCompare(valB) * dir;
     });
   } else {
-    result.sort((a, b) => String(b.Tanggal || '').localeCompare(String(a.Tanggal || '')));
+    result.sort((a, b) => String(b.Tanggal || "").localeCompare(String(a.Tanggal || "")));
   }
 
   filteredData = result;
@@ -312,20 +398,72 @@ function processAndRenderData() {
   renderTablePage();
 }
 
+function handleDeepLinkAfterLoad() {
+  const params = new URLSearchParams(window.location.search);
+  const openId = params.get("open_id");
+  if (!openId) return;
+
+  const targetRow = rawDataMap.get(String(openId));
+  if (!targetRow) return;
+
+  // Jika user TCBU & item berasal dari cabang lain, otomatis pindah cabang BO
+  const targetBo = String(targetRow.bo || "pbc").trim().toLowerCase();
+  if (CAN_SWITCH_BO && (targetBo === "pbc" || targetBo === "pbm") && activeBo !== targetBo) {
+    activeBo = targetBo;
+    sessionStorage.setItem("rkm_activeBo", activeBo);
+    updateHeaderBoTitle();
+    renderHamburgerMenuContent();
+    processAndRenderData();
+  }
+
+  // Pastikan item terlihat di halaman aktif (reset filter jika item tersembunyi)
+  const idxInFiltered = filteredData.findIndex((r) => String(r.id) === String(openId));
+  if (idxInFiltered === -1 && tableFilter) {
+    tableFilter.filterSelections = {};
+    globalSearchQuery = "";
+    tableFilter.globalSearchQuery = "";
+    saveStateToSession();
+    processAndRenderData();
+  }
+
+  const finalIdx = filteredData.findIndex((r) => String(r.id) === String(openId));
+  if (finalIdx !== -1) {
+    currentPage = Math.floor(finalIdx / PAGE_SIZE) + 1;
+    renderTablePage();
+  }
+
+  setTimeout(() => {
+    const tr = document.querySelector(`tr[data-id="${openId}"]`);
+    if (tr) {
+      tr.scrollIntoView({ behavior: "smooth", block: "center" });
+      tr.classList.add("bg-amber-100", "dark:bg-amber-900/50");
+      setTimeout(() => tr.classList.remove("bg-amber-100", "dark:bg-amber-900/50"), 3500);
+    }
+    if (canWriteRkm()) {
+      openModal(String(openId));
+    }
+  }, 150);
+
+  // Hapus parameter open_id dari URL agar tidak terbuka ulang saat refresh
+  params.delete("open_id");
+  const cleanQuery = params.toString();
+  window.history.replaceState({}, "", `${window.location.pathname}${cleanQuery ? "?" + cleanQuery : ""}`);
+}
+
 async function fetchTableData() {
   const tbody = document.getElementById("rkmTableBody");
   tbody.innerHTML = '<tr><td colspan="8" class="text-center text-[#5f6368] dark:text-[#9aa0a6] py-8">Memuat data RKM...</td></tr>';
 
   try {
-    const { data, error } = await _supabase.from(TABLE_NAME).select('*');
+    const { data, error } = await _supabase.from(TABLE_NAME).select("*");
     if (error) throw error;
 
     allMasterData = data || [];
     rawDataMap.clear();
-    allMasterData.forEach(row => rawDataMap.set(String(row.id), row));
+    allMasterData.forEach((row) => rawDataMap.set(String(row.id), row));
 
     processAndRenderData();
-
+    handleDeepLinkAfterLoad();
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="8" class="text-center text-red-500 py-8">Gagal memuat data: ${escapeHtml(err.message)}</td></tr>`;
   }
@@ -336,7 +474,7 @@ function renderTablePage() {
   tbody.innerHTML = "";
 
   if (filteredData.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-[#5f6368] dark:text-[#9aa0a6] py-6">Tidak ada data yang sesuai pencarian/filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-[#5f6368] dark:text-[#9aa0a6] py-6">Tidak ada data RKM (${activeBo.toUpperCase()}) yang sesuai pencarian/filter.</td></tr>`;
     updatePaginationUI();
     if (tableFilter) tableFilter.updateButtonStyles();
     return;
@@ -372,9 +510,17 @@ function createRowElement(item) {
   tr.setAttribute("data-id", id);
   tr.className = "hover:bg-[#f8f9fa] dark:hover:bg-[#252525] border-b border-[#f1f3f4] dark:border-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] transition-colors duration-300";
 
-  const picBadges = picText 
-    ? `<div class="flex flex-col gap-1 items-start font-medium">${picText.split(",").map(p => `<span class="inline-block bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-md px-1.5 py-0.5 text-[10px] whitespace-nowrap">${escapeHtml(p.trim())}</span>`).join("")}</div>`
-    : '-';
+  const picBadges = picText
+    ? `<div class="flex flex-col gap-1 items-start font-medium">${picText
+        .split(",")
+        .map(
+          (p) =>
+            `<span class="inline-block bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] border border-[#dadce0] dark:border-[#3c4043] rounded-md px-1.5 py-0.5 text-[10px] whitespace-nowrap">${escapeHtml(
+              p.trim()
+            )}</span>`
+        )
+        .join("")}</div>`
+    : "-";
 
   let statusBadgeStyle = "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700";
   if (status === "Done") {
@@ -384,9 +530,9 @@ function createRowElement(item) {
   }
 
   const allowEdit = canWriteRkm();
-  const clickAttr = allowEdit ? `onclick="openModal('${id}')"` : '';
-  const cursorClass = allowEdit ? 'cursor-pointer hover:scale-105 transition' : 'cursor-default';
-  const titleAttr = allowEdit ? 'Click to edit' : 'Read only';
+  const clickAttr = allowEdit ? `onclick="openModal('${id}')"` : "";
+  const cursorClass = allowEdit ? "cursor-pointer hover:scale-105 transition" : "cursor-default";
+  const titleAttr = allowEdit ? "Click to edit" : "Read only";
 
   const formattedCase = escapeHtml(String(caseText));
   const formattedUpdate = escapeHtml(String(updateText));
@@ -414,23 +560,23 @@ function updateSingleRowInDOM(updatedItem) {
   const idStr = String(updatedItem.id);
   rawDataMap.set(idStr, updatedItem);
 
-  const idxMaster = allMasterData.findIndex(r => String(r.id) === idStr);
+  const idxMaster = allMasterData.findIndex((r) => String(r.id) === idStr);
   if (idxMaster !== -1) allMasterData[idxMaster] = updatedItem;
 
   processAndRenderData();
 
   const tr = document.querySelector(`tr[data-id="${idStr}"]`);
   if (tr) {
-    tr.classList.add('bg-emerald-100/60', 'dark:bg-emerald-900/40');
+    tr.classList.add("bg-emerald-100/60", "dark:bg-emerald-900/40");
     setTimeout(() => {
-      tr.classList.remove('bg-emerald-100/60', 'dark:bg-emerald-900/40');
+      tr.classList.remove("bg-emerald-100/60", "dark:bg-emerald-900/40");
     }, 1200);
   }
 }
 
 function toggleFilterMenu(columnKey, event) {
   if (tableFilter) {
-    tableFilter.toggleMenu(columnKey, event, allMasterData);
+    tableFilter.toggleMenu(columnKey, event, getBoScopedData());
   }
 }
 
@@ -449,17 +595,17 @@ function updatePaginationUI() {
   const startRow = totalRows === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const endRow = Math.min(currentPage * PAGE_SIZE, totalRows);
 
-  document.getElementById('pageInfo').innerText = `Menampilkan ${startRow}-${endRow} dari ${totalRows} data`;
-  document.getElementById('totalPagesText').innerText = `/ ${totalPages}`;
-  document.getElementById('jumpPageInput').value = currentPage;
+  document.getElementById("pageInfo").innerText = `Menampilkan ${startRow}-${endRow} dari ${totalRows} data`;
+  document.getElementById("totalPagesText").innerText = `/ ${totalPages}`;
+  document.getElementById("jumpPageInput").value = currentPage;
 
   const isFirstPage = currentPage <= 1;
   const isLastPage = currentPage >= totalPages;
 
-  document.getElementById('btnHome').disabled = isFirstPage;
-  document.getElementById('btnPrev').disabled = isFirstPage;
-  document.getElementById('btnNext').disabled = isLastPage;
-  document.getElementById('btnEnd').disabled = isLastPage;
+  document.getElementById("btnHome").disabled = isFirstPage;
+  document.getElementById("btnPrev").disabled = isFirstPage;
+  document.getElementById("btnNext").disabled = isLastPage;
+  document.getElementById("btnEnd").disabled = isLastPage;
 }
 
 function goToHome() {
@@ -489,7 +635,7 @@ function changePage(delta) {
 
 function jumpToPage() {
   const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  const input = document.getElementById('jumpPageInput');
+  const input = document.getElementById("jumpPageInput");
   let val = parseInt(input.value, 10);
 
   if (isNaN(val) || val < 1) val = 1;
@@ -508,6 +654,7 @@ function openModal(id = null) {
   const form = document.getElementById("rkmForm");
   form.reset();
   document.getElementById("inpId").value = "";
+  document.getElementById("inpBo").value = activeBo;
   document.getElementById("inpType").value = "RKM";
   document.getElementById("inpStatus").value = "Open";
 
@@ -517,11 +664,13 @@ function openModal(id = null) {
   const btnDelete = document.getElementById("btnDeleteModal");
 
   if (id !== null) {
-    document.getElementById("modalTitle").innerText = "Edit Agenda RKM";
     const item = rawDataMap.get(String(id));
-    
+    const itemBo = (item && item.bo ? String(item.bo).trim().toLowerCase() : activeBo);
+    document.getElementById("modalTitle").innerText = `Edit Agenda RKM — ${itemBo.toUpperCase()}`;
+
     if (item) {
       document.getElementById("inpId").value = item.id;
+      document.getElementById("inpBo").value = itemBo;
       document.getElementById("inpTanggal").value = item.Tanggal || item.tanggal || "";
       document.getElementById("inpType").value = item.Type || item.type || "RKM";
       document.getElementById("inpSumber").value = item.Sumber || item.sumber || "";
@@ -532,14 +681,17 @@ function openModal(id = null) {
 
       const picVal = item.PIC || item.pic;
       if (picVal) {
-        selectedPicsArray = picVal.split(",").map(p => p.trim()).filter(p => p !== "");
+        selectedPicsArray = picVal
+          .split(",")
+          .map((p) => p.trim())
+          .filter((p) => p !== "");
         renderPicTags();
       }
     }
 
     btnDelete.classList.remove("hidden");
   } else {
-    document.getElementById("modalTitle").innerText = "Add New Agenda";
+    document.getElementById("modalTitle").innerText = `Add New Agenda — ${activeBo.toUpperCase()}`;
     btnDelete.classList.add("hidden");
   }
   document.getElementById("rkmModal").classList.remove("hidden");
@@ -556,7 +708,7 @@ async function submitForm() {
   }
 
   const form = document.getElementById("rkmForm");
-  if(!form.checkValidity()) {
+  if (!form.checkValidity()) {
     form.reportValidity();
     return;
   }
@@ -567,7 +719,8 @@ async function submitForm() {
   }
 
   const id = document.getElementById("inpId").value;
-  
+  const boVal = (document.getElementById("inpBo").value || activeBo).trim().toLowerCase();
+
   const payload = {
     Tanggal: document.getElementById("inpTanggal").value,
     Type: document.getElementById("inpType").value,
@@ -576,27 +729,22 @@ async function submitForm() {
     PIC: selectedPicsArray.join(", "),
     Target: document.getElementById("inpTarget").value,
     Update: document.getElementById("inpUpdate").value,
-    Status: document.getElementById("inpStatus").value
+    Status: document.getElementById("inpStatus").value,
+    bo: boVal
   };
 
   if (id) {
-    const { data, error } = await _supabase
-      .from(TABLE_NAME)
-      .update(payload)
-      .eq('id', id)
-      .select();
+    const { data, error } = await _supabase.from(TABLE_NAME).update(payload).eq("id", id).select();
 
     if (error) {
       alert("Gagal menyimpan ke Supabase: " + error.message);
     } else {
       closeModalForm();
-      const updatedObj = (data && data[0]) ? data[0] : { ...payload, id: Number(id) };
+      const updatedObj = data && data[0] ? data[0] : { ...payload, id: Number(id) };
       updateSingleRowInDOM(updatedObj);
     }
   } else {
-    const { error } = await _supabase
-      .from(TABLE_NAME)
-      .insert([payload]);
+    const { error } = await _supabase.from(TABLE_NAME).insert([payload]);
 
     if (error) {
       alert("Gagal menyimpan ke Supabase: " + error.message);
@@ -620,10 +768,7 @@ async function deleteFromModal() {
     return;
   }
 
-  const { error } = await _supabase
-    .from(TABLE_NAME)
-    .delete()
-    .eq('id', id);
+  const { error } = await _supabase.from(TABLE_NAME).delete().eq("id", id);
 
   if (error) {
     alert("Gagal menghapus data: " + error.message);
@@ -649,13 +794,13 @@ async function exportToPDF() {
 
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({
-      orientation: 'portrait',
-      unit: 'mm',
-      format: 'a4'
+      orientation: "portrait",
+      unit: "mm",
+      format: "a4"
     });
 
     const headers = [["Tanggal", "Type", "Sumber", "Case", "PIC", "Update", "Target", "Status"]];
-    const bodyData = data.map(item => [
+    const bodyData = data.map((item) => [
       item.Tanggal || item.tanggal || "-",
       item.Type || item.type || "-",
       item.Sumber || item.sumber || "-",
@@ -668,15 +813,15 @@ async function exportToPDF() {
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.text("Laporan RKM PBC", 14, 15);
+    doc.text(`Laporan RKM ${activeBo.toUpperCase()}`, 14, 15);
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(100);
-    const todayStr = new Date().toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric'
+    const todayStr = new Date().toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "long",
+      year: "numeric"
     });
     doc.text(`Tanggal Cetak: ${todayStr}`, 14, 20);
 
@@ -688,14 +833,14 @@ async function exportToPDF() {
       styles: {
         fontSize: 7.5,
         cellPadding: 2,
-        valign: 'top',
-        overflow: 'linebreak'
+        valign: "top",
+        overflow: "linebreak"
       },
       headStyles: {
         fillColor: [26, 115, 232],
         textColor: 255,
-        fontStyle: 'bold',
-        halign: 'left'
+        fontStyle: "bold",
+        halign: "left"
       },
       columnStyles: {
         0: { cellWidth: 18 },
@@ -705,9 +850,9 @@ async function exportToPDF() {
         4: { cellWidth: 18 },
         5: { cellWidth: 40 },
         6: { cellWidth: 16 },
-        7: { cellWidth: 14, halign: 'center' }
+        7: { cellWidth: 14, halign: "center" }
       },
-      didDrawPage: function (data) {
+      didDrawPage: function () {
         const pageCount = doc.internal.getNumberOfPages();
         const pageSize = doc.internal.pageSize;
         const pageHeight = pageSize.height ? pageSize.height : pageSize.getHeight();
@@ -716,16 +861,15 @@ async function exportToPDF() {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(7);
         doc.setTextColor(130, 130, 130);
-        
+
         const footerText = `Exported by ${CURRENT_USER}`;
-        doc.text(footerText, pageWidth - 14, pageHeight - 8, { align: 'right' });
+        doc.text(footerText, pageWidth - 14, pageHeight - 8, { align: "right" });
         doc.text(`Halaman ${pageCount}`, 14, pageHeight - 8);
       }
     });
 
     const fileDate = new Date().toISOString().slice(0, 10);
-    doc.save(`Laporan_RKM_${fileDate}.pdf`);
-
+    doc.save(`Laporan_RKM_${activeBo.toUpperCase()}_${fileDate}.pdf`);
   } catch (err) {
     console.error("Gagal export PDF:", err);
     alert("Terjadi kesalahan saat mengeksport PDF: " + err.message);
