@@ -167,11 +167,94 @@ function applyDivisionOrPicFilter(query, division) {
   return query.or(`division_owner.eq.${divLower},pic.cs.${JSON.stringify([divLower])}`);
 }
 
-// PIC Multi-Select Dropdown Helpers
-function togglePicDropdown(e) {
+// Custom Form Dropdown Helpers (Prioritas, Status, PIC)
+const PRIORITY_LABELS = {
+  Low: 'Low / Rutin',
+  Medium: 'Medium',
+  High: 'High / Kritis'
+};
+
+function closeAllFormDropdowns() {
+  ['priorityDropdownMenu', 'statusDropdownMenu', 'picDropdownMenu'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  });
+}
+
+function toggleCustomDropdown(type, e) {
   if (e) e.stopPropagation();
-  const menu = document.getElementById('picDropdownMenu');
-  if (menu) menu.classList.toggle('hidden');
+  const targetId = `${type}DropdownMenu`;
+  const targetMenu = document.getElementById(targetId);
+  const isHidden = targetMenu ? targetMenu.classList.contains('hidden') : true;
+
+  closeAllFormDropdowns();
+  if (targetMenu && isHidden) {
+    targetMenu.classList.remove('hidden');
+  }
+}
+
+function selectPriority(val) {
+  const input = document.getElementById('inputPriority');
+  const labelEl = document.getElementById('priorityDropdownLabel');
+  const menu = document.getElementById('priorityDropdownMenu');
+  if (!input || !labelEl) return;
+
+  input.value = val || '';
+  if (!val) {
+    labelEl.textContent = 'Prioritas';
+    labelEl.classList.add('text-[#5f6368]', 'dark:text-[#9aa0a6]');
+    labelEl.classList.remove('text-[#202124]', 'dark:text-[#e8eaed]', 'font-medium');
+  } else {
+    labelEl.textContent = PRIORITY_LABELS[val] || val;
+    labelEl.classList.remove('text-[#5f6368]', 'dark:text-[#9aa0a6]');
+    labelEl.classList.add('text-[#202124]', 'dark:text-[#e8eaed]', 'font-medium');
+  }
+
+  if (menu) {
+    menu.querySelectorAll('button[data-value]').forEach(btn => {
+      const isSelected = btn.getAttribute('data-value') === val;
+      btn.classList.toggle('bg-[#e8f0fe]', isSelected);
+      btn.classList.toggle('dark:bg-[#2c384e]', isSelected);
+      btn.classList.toggle('text-[#1a73e8]', isSelected);
+      btn.classList.toggle('dark:text-[#8ab4f8]', isSelected);
+      btn.classList.toggle('font-semibold', isSelected);
+    });
+    menu.classList.add('hidden');
+  }
+}
+
+function selectStatus(val) {
+  const input = document.getElementById('inputStatus');
+  const labelEl = document.getElementById('statusDropdownLabel');
+  const menu = document.getElementById('statusDropdownMenu');
+  if (!input || !labelEl) return;
+
+  input.value = val || '';
+  if (!val) {
+    labelEl.textContent = 'Status';
+    labelEl.classList.add('text-[#5f6368]', 'dark:text-[#9aa0a6]');
+    labelEl.classList.remove('text-[#202124]', 'dark:text-[#e8eaed]', 'font-medium');
+  } else {
+    labelEl.textContent = val;
+    labelEl.classList.remove('text-[#5f6368]', 'dark:text-[#9aa0a6]');
+    labelEl.classList.add('text-[#202124]', 'dark:text-[#e8eaed]', 'font-medium');
+  }
+
+  if (menu) {
+    menu.querySelectorAll('button[data-value]').forEach(btn => {
+      const isSelected = btn.getAttribute('data-value') === val;
+      btn.classList.toggle('bg-[#e8f0fe]', isSelected);
+      btn.classList.toggle('dark:bg-[#2c384e]', isSelected);
+      btn.classList.toggle('text-[#1a73e8]', isSelected);
+      btn.classList.toggle('dark:text-[#8ab4f8]', isSelected);
+      btn.classList.toggle('font-semibold', isSelected);
+    });
+    menu.classList.add('hidden');
+  }
+}
+
+function togglePicDropdown(e) {
+  toggleCustomDropdown('pic', e);
 }
 
 function getSelectedPics() {
@@ -494,11 +577,19 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 document.addEventListener('click', (e) => {
-  const picWrapper = document.getElementById('picDropdownWrapper');
-  const picMenu = document.getElementById('picDropdownMenu');
-  if (picWrapper && picMenu && !picMenu.classList.contains('hidden') && !picWrapper.contains(e.target)) {
-    picMenu.classList.add('hidden');
-  }
+  const wrappers = [
+    { wrapper: 'priorityDropdownWrapper', menu: 'priorityDropdownMenu' },
+    { wrapper: 'statusDropdownWrapper', menu: 'statusDropdownMenu' },
+    { wrapper: 'picDropdownWrapper', menu: 'picDropdownMenu' }
+  ];
+
+  wrappers.forEach(({ wrapper, menu }) => {
+    const wrapperEl = document.getElementById(wrapper);
+    const menuEl = document.getElementById(menu);
+    if (wrapperEl && menuEl && !menuEl.classList.contains('hidden') && !wrapperEl.contains(e.target)) {
+      menuEl.classList.add('hidden');
+    }
+  });
 });
 
 function handleRealtimeUpdate(newRow) {
@@ -776,12 +867,15 @@ function openModal(mode, data = null) {
   const btnSave = document.getElementById('btnSaveEvent');
   const docControls = document.getElementById('docAttachmentControls');
   const btnRemovePhoto = document.getElementById('btnRemovePhoto');
+  const priorityBtn = document.getElementById('priorityDropdownBtn');
+  const statusBtn = document.getElementById('statusDropdownBtn');
   const picBtn = document.getElementById('picDropdownBtn');
-  const picMenu = document.getElementById('picDropdownMenu');
 
   form.reset();
+  closeAllFormDropdowns();
+  selectPriority('');
+  selectStatus('');
   setSelectedPics([]);
-  if (picMenu) picMenu.classList.add('hidden');
   removeSelectedFile();
   stopCameraStream();
   switchDocMode('upload');
@@ -793,8 +887,6 @@ function openModal(mode, data = null) {
     title.innerText = `Tambah Entry ${activeBoUpper}`;
     btnDelete.classList.add('hidden');
     setupDynamicFormCategory();
-    document.getElementById('inputPriority').value = '';
-    document.getElementById('inputStatus').value = '';
   } else if (mode === 'edit' && data) {
     title.innerText = canWrite ? `Edit Entry #${data.id}` : `Detail Entry #${data.id} (Read Only)`;
     if (canWrite) {
@@ -808,8 +900,8 @@ function openModal(mode, data = null) {
     document.getElementById('editId').value = data.id;
     document.getElementById('inputLocation').value = data.location || '';
     document.getElementById('inputCategory').value = data.category || '';
-    document.getElementById('inputPriority').value = data.priority || 'Low';
-    document.getElementById('inputStatus').value = data.status || 'Open';
+    selectPriority(data.priority || 'Low');
+    selectStatus(data.status || 'Open');
     setSelectedPics(data.pic || []);
     document.getElementById('inputSubject').value = data.subject || '';
     document.getElementById('inputDetails').value = data.details || '';
@@ -822,6 +914,8 @@ function openModal(mode, data = null) {
   form.querySelectorAll('input:not([type="hidden"]), select, textarea').forEach(el => {
     el.disabled = !canWrite;
   });
+  if (priorityBtn) priorityBtn.disabled = !canWrite;
+  if (statusBtn) statusBtn.disabled = !canWrite;
   if (picBtn) picBtn.disabled = !canWrite;
   if (docControls) docControls.classList.toggle('hidden', !canWrite);
   if (btnRemovePhoto) btnRemovePhoto.classList.toggle('hidden', !canWrite);
@@ -837,8 +931,7 @@ function openModalForId(id) {
 
 function closeModal() {
   stopCameraStream();
-  const picMenu = document.getElementById('picDropdownMenu');
-  if (picMenu) picMenu.classList.add('hidden');
+  closeAllFormDropdowns();
   document.getElementById('modal').classList.add('hidden');
 }
 
@@ -1074,6 +1167,19 @@ async function saveData(e) {
     return;
   }
 
+  const priorityVal = document.getElementById('inputPriority').value;
+  const statusVal = document.getElementById('inputStatus').value;
+
+  if (!priorityVal) {
+    alert("Harap pilih Prioritas terlebih dahulu.");
+    return;
+  }
+
+  if (!statusVal) {
+    alert("Harap pilih Status terlebih dahulu.");
+    return;
+  }
+
   const submitBtn = e.target.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
 
@@ -1097,8 +1203,8 @@ async function saveData(e) {
     const payload = {
       location: document.getElementById('inputLocation').value.trim(),
       category: document.getElementById('inputCategory').value,
-      priority: document.getElementById('inputPriority').value,
-      status: document.getElementById('inputStatus').value,
+      priority: priorityVal,
+      status: statusVal,
       pic: selectedPics,
       subject: document.getElementById('inputSubject').value.trim(),
       details: document.getElementById('inputDetails').value.trim(),
