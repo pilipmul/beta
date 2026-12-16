@@ -78,124 +78,123 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
-<body class="bg-[#f8f9fa] dark:bg-[#121212] text-[#202124] dark:text-[#e8eaed] h-screen font-['Inter',sans-serif] flex flex-col overflow-hidden transition-colors duration-200">
+<body class="bg-[#f8f9fa] dark:bg-[#121212] text-[#202124] dark:text-[#e8eaed] h-screen h-[100dvh] font-['Inter',sans-serif] flex overflow-hidden transition-colors duration-200">
 
     <div id="loading-overlay" style="display: none;">
-        <i class="fas fa-spinner fa-spin" style="margin-right: 8px;"></i> Menyinkronkan Tasks SOT...
+        <i class="fas fa-spinner fa-spin" style="margin-right: 8px;"></i> Menyinkronkan Tasks...
     </div>
 
-    <!-- CONTAINER ELEMEN TOPBAR HOLLOW OVERLAY -->
+    <!-- GLOBAL SIDEBAR CONTAINER -->
     <div id="global-header"></div>
 
-    <!-- APP BODY WRAPPER -->
-    <div class="app-body">
+    <!-- MAIN WRAPPER TERPUSAT -->
+    <div id="main-content" class="flex-1 w-full h-full flex flex-col overflow-hidden">
         
-        <!-- SIDEBAR MODUL TASKS KIRI -->
-        <div class="module-sidebar custom-scroll">
-            <div class="nav-item active" id="nav-all">
-                <i class="fas fa-sun"></i> Semua Tugas
-            </div>
-            <div class="nav-item" id="nav-important">
-                <i class="far fa-star"></i> Penting
-            </div>
-            <div class="nav-item" id="nav-recurring">
-                <i class="fas fa-sync-alt"></i> Tugas Berulang Otomatis
-            </div>
-            <div class="nav-item" id="nav-completed">
-                <i class="far fa-check-circle"></i> Selesai
-            </div>
+        <!-- UNIFIED TOPBAR PLACEHOLDER (DIRENDER OLEH header-template.js) -->
+        <div id="module-topbar"></div>
 
-            <div class="divider"></div>
-            <div class="list-section-title">Grup / List</div>
-            <div id="custom-sidebar-lists"></div>
-
-            <div class="create-list-btn" id="btnCreateNewList">
-                <i class="fas fa-plus"></i> New List
-            </div>
-        </div>
-
-        <!-- MAIN DASHBOARD CONTENT -->
-        <div class="main-content custom-scroll">
-            <div class="header-area">
-                <div class="header-title-wrapper" style="display: flex; align-items: center; gap: 8px;">
-                    <div class="header-title" id="current-list-title">Semua Tugas</div>
-                    <span id="readOnlyBadge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/60">Read Only</span>
-                </div>
-                
-                <div class="header-controls">
-                    <!-- SEARCH BOX DISAMPING TOMBOL SORT DUE -->
-                    <div class="header-search-box">
-                        <i class="fas fa-search search-icon"></i>
-                        <input type="text" id="taskLocalSearchInput" placeholder="Cari tugas...">
-                        <button id="btnClearLocalSearch" class="clear-btn">✕</button>
-                    </div>
-
-                    <!-- TOMBOL SORT BY DUE DATE -->
-                    <button class="sort-btn" id="btnSortOrder" title="Urutkan Berdasarkan Batas Waktu">
-                        <i class="fas fa-sort-amount-down-alt" id="sort-icon"></i>
-                        <span id="sort-text">Due (A-Z)</span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="input-container" id="addTaskContainer">
-                <i class="fas fa-plus"></i>
-                <input type="text" class="task-input" id="task-input" placeholder="Tambah Tugas Baru...">
-                <button class="add-btn" id="btnAddTask">Tambah</button>
-            </div>
-
-            <div class="task-list" id="active-task-list-container"></div>
+        <!-- APP BODY WRAPPER -->
+        <div class="app-body flex-1 min-h-0 overflow-hidden" style="height: auto; padding-left: 0;">
             
-            <div id="completed-section" style="display: none;">
-                <button class="completed-toggle-btn" id="btnToggleCompleted">
-                    <i class="fas fa-chevron-right" id="completed-toggle-icon"></i>
-                    <span id="completed-toggle-text">Tampilkan tugas selesai</span>
-                </button>
-                <div class="task-list" id="completed-task-list-container" style="display: none;"></div>
-            </div>
-        </div>
+            <!-- SIDEBAR MODUL TASKS KIRI -->
+            <div class="module-sidebar custom-scroll">
+                <div class="nav-item active" id="nav-all">
+                    <i class="fas fa-sun"></i> Semua Tugas
+                </div>
+                <div class="nav-item" id="nav-important">
+                    <i class="far fa-star"></i> Penting
+                </div>
+                <div class="nav-item" id="nav-recurring">
+                    <i class="fas fa-sync-alt"></i> Tugas Berulang Otomatis
+                </div>
+                <div class="nav-item" id="nav-completed">
+                    <i class="far fa-check-circle"></i> Selesai
+                </div>
 
-        <!-- PANEL DETAIL & EDIT TUGAS (RIGHT SIDE) -->
-        <div id="detailPanel" class="detail-panel">
-            <div class="panel-header">
-                <h3 id="detailPanelTitle">Detail & Edit Tugas</h3>
-                <span class="close-btn" id="btnCloseDetailPanel">×</span>
-            </div>
-            <div class="panel-body custom-scroll">
-                <input type="hidden" id="edit-task-id">
-                <div class="form-group">
-                    <label>Judul Tugas</label>
-                    <input type="text" id="edit-task-title" class="form-control">
-                </div>
-                <div class="form-group">
-                    <label>Batas Waktu (Deadline)</label>
-                    <input type="date" id="edit-task-due" class="form-control">
-                </div>
-                <div class="form-group">
-                    <label>Tanggal Selesai (Completion)</label>
-                    <input type="date" id="edit-task-completion" class="form-control" readonly style="opacity: 0.7;">
-                </div>
-                <div class="form-group">
-                    <label>Pengulangan Otomatis</label>
-                    <select id="edit-task-repeat" class="form-control">
-                        <option value="none">Tidak Berulang</option>
-                        <option value="daily">Setiap Hari</option>
-                        <option value="weekly">Setiap Minggu</option>
-                        <option value="monthly">Setiap Bulan</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label>Pindahkan ke List / Grup</label>
-                    <select id="edit-task-list" class="form-control"></select>
-                </div>
-                <div class="form-group">
-                    <label>Catatan Tambahan</label>
-                    <textarea id="edit-task-note" class="form-control" rows="8" style="resize: vertical;"></textarea>
+                <div class="divider"></div>
+                <div class="list-section-title">Grup / List</div>
+                <div id="custom-sidebar-lists"></div>
+
+                <div class="create-list-btn" id="btnCreateNewList">
+                    <i class="fas fa-plus"></i> New List
                 </div>
             </div>
-            <div class="panel-footer">
-                <button class="btn btn-secondary" id="btnCancelDetailPanel">Tutup</button>
-                <button class="btn btn-primary" id="btnSaveDetailPanel">Simpan</button>
+
+            <!-- MAIN DASHBOARD CONTENT -->
+            <div class="main-content custom-scroll">
+                <div class="header-area">
+                    <div class="header-title-wrapper">
+                        <div class="header-title" id="current-list-title">Semua Tugas</div>
+                    </div>
+                    
+                    <div class="header-controls">
+                        <!-- TOMBOL SORT BY DUE DATE -->
+                        <button type="button" class="sort-btn" id="btnSortOrder" title="Urutkan Berdasarkan Batas Waktu">
+                            <i class="fas fa-sort-amount-down-alt" id="sort-icon"></i>
+                            <span id="sort-text">Due (A-Z)</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="input-container" id="addTaskContainer">
+                    <i class="fas fa-plus"></i>
+                    <input type="text" class="task-input" id="task-input" placeholder="Tambah Tugas Baru...">
+                    <button type="button" class="add-btn" id="btnAddTask">Tambah</button>
+                </div>
+
+                <div class="task-list" id="active-task-list-container"></div>
+                
+                <div id="completed-section" style="display: none;">
+                    <button type="button" class="completed-toggle-btn" id="btnToggleCompleted">
+                        <i class="fas fa-chevron-right" id="completed-toggle-icon"></i>
+                        <span id="completed-toggle-text">Tampilkan tugas selesai</span>
+                    </button>
+                    <div class="task-list" id="completed-task-list-container" style="display: none;"></div>
+                </div>
+            </div>
+
+            <!-- PANEL DETAIL & EDIT TUGAS (RIGHT SIDE) -->
+            <div id="detailPanel" class="detail-panel">
+                <div class="panel-header">
+                    <h3 id="detailPanelTitle">Detail & Edit Tugas</h3>
+                    <span class="close-btn" id="btnCloseDetailPanel">×</span>
+                </div>
+                <div class="panel-body custom-scroll">
+                    <input type="hidden" id="edit-task-id">
+                    <div class="form-group">
+                        <label>Judul Tugas</label>
+                        <input type="text" id="edit-task-title" class="form-control">
+                    </div>
+                    <div class="form-group">
+                        <label>Batas Waktu (Deadline)</label>
+                        <input type="date" id="edit-task-due" class="form-control">
+                    </div>
+                    <div class="form-group">
+                        <label>Tanggal Selesai (Completion)</label>
+                        <input type="date" id="edit-task-completion" class="form-control" readonly style="opacity: 0.7;">
+                    </div>
+                    <div class="form-group">
+                        <label>Pengulangan Otomatis</label>
+                        <select id="edit-task-repeat" class="form-control">
+                            <option value="none">Tidak Berulang</option>
+                            <option value="daily">Setiap Hari</option>
+                            <option value="weekly">Setiap Minggu</option>
+                            <option value="monthly">Setiap Bulan</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Pindahkan ke List / Grup</label>
+                        <select id="edit-task-list" class="form-control"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Catatan Tambahan</label>
+                        <textarea id="edit-task-note" class="form-control" rows="8" style="resize: vertical;"></textarea>
+                    </div>
+                </div>
+                <div class="panel-footer">
+                    <button type="button" class="btn btn-secondary" id="btnCancelDetailPanel">Tutup</button>
+                    <button type="button" class="btn btn-primary" id="btnSaveDetailPanel">Simpan</button>
+                </div>
             </div>
         </div>
     </div>
@@ -245,8 +244,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" id="btnCancelNewListModal">Batal</button>
-                <button class="btn btn-primary" id="btnSubmitNewList">Proses Buat List</button>
+                <button type="button" class="btn btn-secondary" id="btnCancelNewListModal">Batal</button>
+                <button type="button" class="btn btn-primary" id="btnSubmitNewList">Proses Buat List</button>
             </div>
         </div>
     </div>
@@ -266,8 +265,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" id="btnCancelEditListModal">Batal</button>
-                <button class="btn btn-primary" id="btnSubmitRenameList">Simpan Nama</button>
+                <button type="button" class="btn btn-secondary" id="btnCancelEditListModal">Batal</button>
+                <button type="button" class="btn btn-primary" id="btnSubmitRenameList">Simpan Nama</button>
             </div>
         </div>
     </div>
@@ -304,8 +303,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" id="btnCancelDeleteListModal">Batal</button>
-                <button class="btn btn-primary" style="background-color: #ef4444;" id="btnConfirmDeleteList">Hapus List</button>
+                <button type="button" class="btn btn-secondary" id="btnCancelDeleteListModal">Batal</button>
+                <button type="button" class="btn btn-primary" style="background-color: #ef4444;" id="btnConfirmDeleteList">Hapus List</button>
             </div>
         </div>
     </div>

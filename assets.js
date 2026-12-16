@@ -12,22 +12,21 @@ let fetchedData = [];
 
 let dbUsersList = [];
 let selectedExportSites = [];
-let userBo = null; // Menyimpan BO user: 'PBC', 'PBM', atau 'TCBU'
-let userAssetsAccess = ''; // Menyimpan level akses kolom 'assets': 'R', 'W', atau ''
+let userBo = null;
+let userAssetsAccess = '';
 
-// Instance TableFilterManager
 let tableFilter = null;
 let currentSort = { column: 'no', ascending: true };
 let selectedPhotoFile = null;
 
 function isSuperAdmin() {
+  if (typeof window.isSuperAdminUser === 'function') return window.isSuperAdminUser();
   try {
-    const session = localStorage.getItem('user');
+    const session = localStorage.getItem('user') || sessionStorage.getItem('user');
     if (!session) return false;
     const parsed = JSON.parse(session);
     const userData = parsed?.data || parsed;
-    const nama = String(userData?.nama || userData?.username || '').trim().toLowerCase();
-    return nama === 'dede hidayat';
+    return String(userData?.nama || userData?.username || '').trim().toLowerCase() === 'dede hidayat';
   } catch {
     return false;
   }
@@ -53,39 +52,28 @@ function canWriteAssets() {
 
 async function loadCurrentUserPermissions() {
   try {
-    // Super Admin / Owner langsung dapat akses penuh Write & semua site
     if (isSuperAdmin()) {
       userBo = 'TCBU';
       userAssetsAccess = 'W';
       return { bo: userBo, access: userAssetsAccess };
     }
 
-    const session = localStorage.getItem('user');
+    const session = localStorage.getItem('user') || sessionStorage.getItem('user');
     if (!session) return { bo: null, access: '' };
 
     const rawParsed = JSON.parse(session);
     const userData = rawParsed?.data || rawParsed;
     if (!userData) return { bo: null, access: '' };
 
-    if (userData.bo) {
-      userBo = String(userData.bo).trim().toUpperCase();
-    }
-    if (userData.assets !== undefined) {
-      userAssetsAccess = normalizeAccessLevel(userData.assets);
-    }
+    if (userData.bo) userBo = String(userData.bo).trim().toUpperCase();
+    if (userData.assets !== undefined) userAssetsAccess = normalizeAccessLevel(userData.assets);
 
     let query = _supabase.from('users').select('bo, assets');
-    if (userData.id) {
-      query = query.eq('id', userData.id);
-    } else if (userData.nik) {
-      query = query.eq('nik', userData.nik);
-    } else if (userData.username) {
-      query = query.eq('username', userData.username);
-    } else if (userData.nama) {
-      query = query.eq('nama', userData.nama);
-    } else {
-      return { bo: userBo, access: userAssetsAccess };
-    }
+    if (userData.id) query = query.eq('id', userData.id);
+    else if (userData.nik) query = query.eq('nik', userData.nik);
+    else if (userData.username) query = query.eq('username', userData.username);
+    else if (userData.nama) query = query.eq('nama', userData.nama);
+    else return { bo: userBo, access: userAssetsAccess };
 
     const { data, error } = await query.single();
     if (!error && data) {
@@ -115,100 +103,49 @@ function isSiteAllowed(site) {
   if (isSuperAdmin()) return true;
   if (!userBo) return false;
   const normalizedSite = String(site || '').trim().toUpperCase();
-  if (userBo === 'TCBU') {
-    return normalizedSite === 'PBC' || normalizedSite === 'PBM';
-  }
+  if (userBo === 'TCBU') return normalizedSite === 'PBC' || normalizedSite === 'PBM';
   return normalizedSite === userBo;
 }
 
 function applyBoAccessFilter(query) {
-  if (isSuperAdmin()) {
-    return query;
-  }
-  if (!userBo) {
-    return query.eq('site', '__UNAUTHORIZED__');
-  }
-  if (userBo === 'PBC' || userBo === 'PBM') {
-    return query.ilike('site', userBo);
-  }
-  if (userBo === 'TCBU') {
-    return query.in('site', ['PBC', 'PBM', 'pbc', 'pbm']);
-  }
+  if (isSuperAdmin()) return query;
+  if (!userBo) return query.eq('site', '__UNAUTHORIZED__');
+  if (userBo === 'PBC' || userBo === 'PBM') return query.ilike('site', userBo);
+  if (userBo === 'TCBU') return query.in('site', ['PBC', 'PBM', 'pbc', 'pbm']);
   return query.eq('site', '__UNAUTHORIZED__');
 }
 
-function toggleHamburgerMenu(e) {
-  if (e) e.stopPropagation();
+function syncAssetsHamburgerMenu() {
+  if (typeof renderHamburgerItems !== 'function') return;
 
-  const dropdown = document.getElementById('customDropdownMenu');
-  const container = document.getElementById('custom-hamburger-content');
-
-  if (!dropdown) return;
-
-  if (container && (!container.innerHTML || container.innerHTML.trim() === '')) {
-    renderHamburgerMenuContent();
-  }
-
-  dropdown.classList.toggle('hidden');
-}
-
-function renderHamburgerMenuContent() {
-  const container = document.getElementById('custom-hamburger-content');
-  if (!container) return;
-
-  const items = [];
-  if (canWriteAssets()) {
-    items.push(`
-      <button onclick="openModal('add'); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-        <span>Tambah Asset</span>
-      </button>
-    `);
-  }
-  items.push(`
-    <button onclick="openExportModal(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-      <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-      <span>Export CSV</span>
-    </button>
-  `);
-
-  container.innerHTML = items.join('');
+  renderHamburgerItems({
+    userBo: String(userBo || '').toLowerCase(),
+    activeBoLabel: userBo === 'TCBU' ? 'PBC & PBM' : (userBo || ''),
+    actions: [
+      {
+        hidden: !canWriteAssets(),
+        label: 'Tambah Asset',
+        icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+        onClick: () => openModal('add')
+      },
+      {
+        label: 'Export CSV',
+        icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
+        onClick: () => openExportModal()
+      }
+    ]
+  });
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
   await loadCurrentUserPermissions();
 
-  // Jika kolom assets kosong (tidak memiliki akses R maupun W), tolak akses halaman
   if (!canReadAssets()) {
     alert('Anda tidak memiliki hak akses ke modul Assets.');
     window.location.replace('index.html');
     return;
   }
 
-  const hamburgerMenuOptions = [];
-  if (canWriteAssets()) {
-    hamburgerMenuOptions.push({
-      label: "Tambah Asset",
-      icon: `<svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
-      onClick: "openModal('add')"
-    });
-  }
-  hamburgerMenuOptions.push({
-    label: "Export CSV",
-    icon: `<svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
-    onClick: "openExportModal()"
-  });
-
-  if (typeof renderHeader === 'function') {
-    renderHeader({
-      subtitle: "Assets",
-      hamburgerItems: hamburgerMenuOptions
-    });
-  }
-
-  renderHamburgerMenuContent();
-
-  // Inisialisasi TableFilterManager terpusat
   tableFilter = new TableFilterManager({
     tableName: 'assets',
     supabaseClient: _supabase,
@@ -223,7 +160,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     onAfterApply: () => updateFilterUI()
   });
 
+  if (typeof renderHeader === 'function') {
+    renderHeader({
+      title: 'Assets',
+      moduleKey: 'assets',
+      showReadOnlyBadge: true,
+      countLabel: 'Total Asset',
+      searchPlaceholder: 'Cari aset...',
+      searchTrigger: 'enter',
+      showHamburger: true,
+      onSearch: (val) => {
+        if (tableFilter) tableFilter.globalSearchQuery = val;
+        currentPage = 1;
+        fetchTableData();
+      }
+    });
+  }
+
+  if (typeof setHeaderReadOnly === 'function') {
+    setHeaderReadOnly(!canWriteAssets());
+  }
+
+  syncAssetsHamburgerMenu();
   fetchTableData();
+
   if (canWriteAssets()) {
     preloadSuggestions();
     setupDropzone();
@@ -232,16 +192,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   _supabase
     .channel('public:assets')
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'assets' }, (payload) => {
-      if (isSiteAllowed(payload.new?.site)) {
-        handleRealtimeUpdate(payload.new);
-      } else {
-        fetchTableData();
-      }
+      if (isSiteAllowed(payload.new?.site)) handleRealtimeUpdate(payload.new);
+      else fetchTableData();
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'assets' }, (payload) => {
-      if (isSiteAllowed(payload.new?.site)) {
-        fetchTableData();
-      }
+      if (isSiteAllowed(payload.new?.site)) fetchTableData();
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'assets' }, () => {
       fetchTableData();
@@ -253,14 +208,6 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('#inputPic') && !e.target.closest('#picSuggestList')) {
     const suggestList = document.getElementById('picSuggestList');
     if (suggestList) suggestList.classList.add('hidden');
-  }
-
-  const dropdown = document.getElementById('customDropdownMenu');
-  const btn = document.getElementById('hamburgerBtn');
-  if (dropdown && !dropdown.classList.contains('hidden')) {
-    if (!dropdown.contains(e.target) && !btn?.contains(e.target)) {
-      dropdown.classList.add('hidden');
-    }
   }
 });
 
@@ -291,8 +238,7 @@ function setupDropzone() {
   });
 
   zone.addEventListener('drop', (e) => {
-    const dt = e.dataTransfer;
-    const files = dt.files;
+    const files = e.dataTransfer.files;
     if (files.length > 0 && files[0].type.startsWith('image/')) {
       processFile(files[0]);
     }
@@ -302,9 +248,7 @@ function setupDropzone() {
 function processFile(file) {
   selectedPhotoFile = file;
   const reader = new FileReader();
-  reader.onload = (e) => {
-    showImagePreview(e.target.result, file.name);
-  };
+  reader.onload = (e) => showImagePreview(e.target.result, file.name);
   reader.readAsDataURL(file);
 }
 
@@ -353,9 +297,7 @@ function handleRealtimeUpdate(newRow) {
   rawDataMap.set(newRow.no, newRow);
 
   const idx = fetchedData.findIndex(r => r.no === newRow.no);
-  if (idx !== -1) {
-    fetchedData[idx] = newRow;
-  }
+  if (idx !== -1) fetchedData[idx] = newRow;
 
   const tr = document.querySelector(`tr[data-no="${newRow.no}"]`);
   if (!tr) return;
@@ -387,12 +329,8 @@ function handleRealtimeUpdate(newRow) {
   cellValues.forEach(col => {
     const cell = tr.querySelector(col.selector);
     if (cell) {
-      if (cell.innerHTML !== String(col.html)) {
-        cell.innerHTML = col.html;
-      }
-      if (col.title !== undefined) {
-        cell.title = col.title;
-      }
+      if (cell.innerHTML !== String(col.html)) cell.innerHTML = col.html;
+      if (col.title !== undefined) cell.title = col.title;
     }
   });
 }
@@ -451,7 +389,7 @@ async function uploadPhotoFile(file) {
         const payload = {
           fileName: `asset_${Date.now()}_${file.name}`,
           mimeType: file.type,
-          base64Data: base64Data
+          base64Data
         };
 
         const response = await fetch(GDRIVE_UPLOAD_URL, {
@@ -460,41 +398,14 @@ async function uploadPhotoFile(file) {
         });
 
         const result = await response.json();
-        if (result.status === 'success' || result.url) {
-          resolve(result.url);
-        } else {
-          reject(new Error(result.message || 'Gagal upload ke Google Drive'));
-        }
+        if (result.status === 'success' || result.url) resolve(result.url);
+        else reject(new Error(result.message || 'Gagal upload ke Google Drive'));
       } catch (err) {
         reject(err);
       }
     };
     reader.onerror = (error) => reject(error);
   });
-}
-
-function triggerGlobalSearch() {
-  const val = document.getElementById('globalSearchInput').value.trim();
-  tableFilter.globalSearchQuery = val;
-  currentPage = 1;
-
-  const btnClear = document.getElementById('btnClearSearch');
-  if (val !== '') {
-    btnClear.classList.remove('hidden');
-  } else {
-    btnClear.classList.add('hidden');
-  }
-
-  fetchTableData();
-}
-
-function clearGlobalSearch() {
-  document.getElementById('globalSearchInput').value = '';
-  document.getElementById('btnClearSearch').classList.add('hidden');
-  tableFilter.globalSearchQuery = '';
-  currentPage = 1;
-
-  fetchTableData();
 }
 
 function updateFilterUI() {
@@ -535,9 +446,7 @@ async function fetchTableData() {
     if (countErr) throw countErr;
 
     totalRows = count || 0;
-
-    const counterEl = document.getElementById('totalDataCount');
-    if (counterEl) counterEl.innerText = totalRows;
+    if (typeof setHeaderCount === 'function') setHeaderCount(totalRows);
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ditemukan aset yang sesuai.</td></tr>`;
@@ -574,7 +483,6 @@ async function fetchTableData() {
 
     renderTable();
     updateFilterUI();
-
   } catch (err) {
     alert('Gagal mengambil data: ' + err.message);
   }
@@ -627,7 +535,6 @@ function renderTable() {
 
 function updatePaginationUI() {
   const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-
   const startRow = totalRows === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const endRow = Math.min(currentPage * PAGE_SIZE, totalRows);
 
@@ -644,53 +551,27 @@ function updatePaginationUI() {
   document.getElementById('btnEnd').disabled = isLastPage;
 }
 
-function goToHome() {
-  if (currentPage !== 1) {
-    currentPage = 1;
-    fetchTableData();
-  }
-}
-
-function goToEnd() {
-  const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  if (currentPage !== totalPages) {
-    currentPage = totalPages;
-    fetchTableData();
-  }
-}
-
+function goToHome() { if (currentPage !== 1) { currentPage = 1; fetchTableData(); } }
+function goToEnd() { const tp = Math.ceil(totalRows / PAGE_SIZE) || 1; if (currentPage !== tp) { currentPage = tp; fetchTableData(); } }
 function changePage(delta) {
-  const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  const newPage = currentPage + delta;
-
-  if (newPage >= 1 && newPage <= totalPages) {
-    currentPage = newPage;
-    fetchTableData();
-  }
+  const tp = Math.ceil(totalRows / PAGE_SIZE) || 1;
+  const next = currentPage + delta;
+  if (next >= 1 && next <= tp) { currentPage = next; fetchTableData(); }
 }
-
 function jumpToPage() {
-  const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  const input = document.getElementById('jumpPageInput');
-  let val = parseInt(input.value, 10);
-
+  const tp = Math.ceil(totalRows / PAGE_SIZE) || 1;
+  let val = parseInt(document.getElementById('jumpPageInput').value, 10);
   if (isNaN(val) || val < 1) val = 1;
-  if (val > totalPages) val = totalPages;
-
+  if (val > tp) val = tp;
   currentPage = val;
   fetchTableData();
 }
 
 function setSelectValueCaseInsensitive(selectEl, val) {
   if (!selectEl) return;
-  if (!val) {
-    selectEl.value = '';
-    return;
-  }
+  if (!val) { selectEl.value = ''; return; }
   const target = String(val).trim().toLowerCase();
-  const matchedOption = Array.from(selectEl.options).find(
-    opt => opt.value.toLowerCase() === target
-  );
+  const matchedOption = Array.from(selectEl.options).find(opt => opt.value.toLowerCase() === target);
   if (matchedOption) {
     selectEl.value = matchedOption.value;
   } else {
@@ -708,7 +589,6 @@ function configureSiteDropdownByBo() {
   if (!siteSelect) return;
 
   siteSelect.querySelectorAll('option[data-temp="true"]').forEach(opt => opt.remove());
-
   const allowedSites = ['PBC', 'PBM'].filter(s => isSiteAllowed(s));
 
   Array.from(siteSelect.options).forEach(opt => {
@@ -718,9 +598,7 @@ function configureSiteDropdownByBo() {
     opt.hidden = !allowed;
   });
 
-  if (allowedSites.length === 1) {
-    siteSelect.value = allowedSites[0];
-  }
+  if (allowedSites.length === 1) siteSelect.value = allowedSites[0];
 }
 
 function openModal(mode, data = null) {
@@ -735,9 +613,7 @@ function openModal(mode, data = null) {
   const btnDelete = document.getElementById('btnDeleteInModal');
 
   const kondisiSelect = document.getElementById('inputKondisi');
-  if (kondisiSelect) {
-    kondisiSelect.querySelectorAll('option[data-temp="true"]').forEach(opt => opt.remove());
-  }
+  if (kondisiSelect) kondisiSelect.querySelectorAll('option[data-temp="true"]').forEach(opt => opt.remove());
 
   form.reset();
   removeSelectedFile();
@@ -789,11 +665,7 @@ async function getNextAssetNo() {
     .limit(1);
 
   if (error) throw error;
-
-  if (data && data.length > 0 && data[0].no) {
-    return Number(data[0].no) + 1;
-  }
-  return 1;
+  return (data && data.length > 0 && data[0].no) ? Number(data[0].no) + 1 : 1;
 }
 
 async function saveData(e) {
@@ -808,7 +680,6 @@ async function saveData(e) {
   if (submitBtn) submitBtn.disabled = true;
 
   const statusEl = document.getElementById('uploadStatusText');
-
   const no = document.getElementById('editNo').value;
   const idVal = document.getElementById('inputId').value.trim() || null;
   const aset = document.getElementById('inputAset').value.trim();
@@ -827,37 +698,20 @@ async function saveData(e) {
 
     if (statusEl) statusEl.innerText = 'Menyimpan data...';
 
-    const payload = {
-      id: idVal,
-      aset,
-      site,
-      lokasi,
-      pic,
-      kondisi,
-      link,
-      note
-    };
+    const payload = { id: idVal, aset, site, lokasi, pic, kondisi, link, note };
 
     if (no) {
-      const { error } = await _supabase
-        .from('assets')
-        .update(payload)
-        .eq('no', no);
+      const { error } = await _supabase.from('assets').update(payload).eq('no', no);
       if (error) throw error;
     } else {
-      const newNo = await getNextAssetNo();
-      payload.no = newNo;
-
-      const { error } = await _supabase
-        .from('assets')
-        .insert([payload]);
+      payload.no = await getNextAssetNo();
+      const { error } = await _supabase.from('assets').insert([payload]);
       if (error) throw error;
     }
 
     closeModal();
     if (tableFilter) tableFilter.dbFilterOptions = {};
     await fetchTableData();
-
   } catch (err) {
     alert('Gagal menyimpan data: ' + err.message);
     if (statusEl) statusEl.innerText = 'Gagal menyimpan.';
@@ -874,21 +728,15 @@ async function deleteDataInModal() {
 
   const no = document.getElementById('editNo').value;
   if (!no) return;
-
   if (!confirm(`Apakah Anda yakin ingin menghapus asset #${no}?`)) return;
 
   try {
-    const { error } = await _supabase
-      .from('assets')
-      .delete()
-      .eq('no', no);
-
+    const { error } = await _supabase.from('assets').delete().eq('no', no);
     if (error) throw error;
 
     closeModal();
     if (tableFilter) tableFilter.dbFilterOptions = {};
     await fetchTableData();
-
   } catch (err) {
     alert('Gagal menghapus data: ' + err.message);
   }
@@ -898,15 +746,10 @@ async function openExportModal() {
   const modal = document.getElementById('exportModal');
 
   try {
-    let query = _supabase
-      .from('assets')
-      .select('site')
-      .not('site', 'is', null);
-
+    let query = _supabase.from('assets').select('site').not('site', 'is', null);
     query = applyBoAccessFilter(query);
 
     const { data, error } = await query;
-
     if (error) throw error;
 
     const sites = Array.from(new Set(data.map(i => i.site).filter(Boolean))).sort();
@@ -914,7 +757,6 @@ async function openExportModal() {
 
     renderExportSiteCheckboxes(sites);
     modal.classList.remove('hidden');
-
   } catch (err) {
     alert('Gagal memuat daftar site untuk export: ' + err.message);
   }
@@ -998,16 +840,11 @@ async function processExportCSV() {
   }
 
   try {
-    let query = _supabase
-      .from('assets')
-      .select('*')
-      .in('site', allowedSelectedSites);
-
+    let query = _supabase.from('assets').select('*').in('site', allowedSelectedSites);
     query = applyBoAccessFilter(query);
     query = tableFilter.applyToSupabaseQuery(query);
 
     const { data, error } = await query;
-
     if (error) throw error;
     if (!data || data.length === 0) {
       alert('Tidak ada data yang sesuai dengan site yang dipilih.');
@@ -1018,24 +855,18 @@ async function processExportCSV() {
     const csvRows = [headers.join(',')];
 
     data.forEach(row => {
-      const values = headers.map(header => {
-        const val = row[header] ?? '';
-        return `"${String(val).replace(/"/g, '""')}"`;
-      });
+      const values = headers.map(header => `"${String(row[header] ?? '').replace(/"/g, '""')}"`);
       csvRows.push(values.join(','));
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + csvRows.join('\n');
-    const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `assets_export_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute('href', encodeURI('data:text/csv;charset=utf-8,' + csvRows.join('\n')));
+    link.setAttribute('download', `assets_export_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
 
     closeExportModal();
-
   } catch (err) {
     alert('Gagal mengunduh CSV: ' + err.message);
   }

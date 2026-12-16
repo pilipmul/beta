@@ -1,4 +1,3 @@
-// KONFIGURASI SUPABASE SAMA PERSIS DENGAN INVENTORY
 const SUPABASE_URL = 'https://sfblelnbczlvykqemhtm.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_9k7sUNqlqhRqjkUtSNpFPQ_VAspSZT0';
 const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -9,12 +8,9 @@ let totalRows = 0;
 let rawDataMap = new Map();
 let fetchedData = [];
 
-// Penentuan Tabel Berdasarkan User BO
-let currentSourceTable = 'tenant'; // Default 'tenant' (PBC)
-let userBo = ''; // Store user BO ('pbc', 'pbm', 'tcbu')
+let currentSourceTable = 'tenant';
+let userBo = '';
 let realtimeChannel = null;
-
-// INSTANCE TABLE FILTER MANAGER
 let tableFilter = null;
 
 let globalSearchQuery = sessionStorage.getItem('tenant_globalSearchQuery') || '';
@@ -26,34 +22,28 @@ function getuserData() {
     if (!session) return null;
     const raw = JSON.parse(session);
     return raw.data || raw;
-  } catch (err) {
-    console.error("Gagal membaca session user:", err);
+  } catch {
     return null;
   }
 }
 
 function canWriteTenant() {
-  if (typeof window.canWriteModule === 'function') {
-    return window.canWriteModule('tenant');
-  }
-  return window.tenantAccessLevel === 'W';
+  return typeof window.canWriteModule === 'function'
+    ? window.canWriteModule('tenant')
+    : window.tenantAccessLevel === 'W';
+}
+
+function getActiveBoLabel() {
+  return currentSourceTable === 'tenant_pbm' ? 'PBM' : 'PBC';
 }
 
 function initUserBoAccess() {
   const userData = getuserData();
-  if (userData && userData.bo) {
-    userBo = String(userData.bo).toLowerCase().trim();
-  }
+  if (userData?.bo) userBo = String(userData.bo).toLowerCase().trim();
 
-  // Set default tabel aktif berdasarkan hak akses BO
-  if (userBo === 'pbm') {
-    currentSourceTable = 'tenant_pbm';
-  } else if (userBo === 'pbc') {
-    currentSourceTable = 'tenant';
-  } else {
-    // Untuk 'tcbu' atau fallback
-    currentSourceTable = sessionStorage.getItem('tenant_activeTable') || 'tenant';
-  }
+  if (userBo === 'pbm') currentSourceTable = 'tenant_pbm';
+  else if (userBo === 'pbc') currentSourceTable = 'tenant';
+  else currentSourceTable = sessionStorage.getItem('tenant_activeTable') || 'tenant';
 }
 
 function initTableFilter() {
@@ -67,7 +57,7 @@ function initTableFilter() {
       dateColumns: ['update'],
       jsonbColumns: ['validasi', 'update'],
       storageKey: 'tenant_filterSelections',
-      globalSearchQuery: globalSearchQuery,
+      globalSearchQuery,
       onFilterChange: () => {
         currentPage = 1;
         saveStateToSession();
@@ -84,22 +74,29 @@ function saveStateToSession() {
   if (tableFilter) tableFilter.saveToSession();
 }
 
-function toggleHamburgerMenu(e) {
-  if (e) e.stopPropagation();
-  const dropdown = document.getElementById('customDropdownMenu');
-  if (dropdown) dropdown.classList.toggle('hidden');
-}
+function syncTenantHamburgerMenu() {
+  if (typeof renderHamburgerItems !== 'function') return;
+  const boLabel = getActiveBoLabel();
 
-// UPDATE BADGE INFORMASI BO DI SAMPING JUDUL
-function updateActiveBoBadge() {
-  const badge = document.getElementById('activeBoBadge');
-  if (!badge) return;
-
-  if (currentSourceTable === 'tenant_pbm') {
-    badge.innerText = ' PBM';
-  } else {
-    badge.innerText = ' PBC';
-  }
+  renderHamburgerItems({
+    userBo,
+    activeBoLabel: boLabel,
+    canSwitchBo: userBo === 'tcbu',
+    onSwitchBo: (bo) => switchTenantSource(bo === 'PBM' ? 'tenant_pbm' : 'tenant'),
+    actions: [
+      {
+        hidden: !canWriteTenant(),
+        label: `Tambah Data ${boLabel}`,
+        icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+        onClick: () => openModal('add')
+      },
+      {
+        label: 'Export CSV',
+        icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
+        onClick: () => exportCSV()
+      }
+    ]
+  });
 }
 
 function switchTenantSource(targetTable) {
@@ -108,7 +105,6 @@ function switchTenantSource(targetTable) {
   currentSourceTable = targetTable;
   currentPage = 1;
 
-  // Re-initialize filter table & realtime listener
   if (tableFilter) {
     tableFilter.tableName = currentSourceTable;
     tableFilter.filterSelections = {};
@@ -116,71 +112,10 @@ function switchTenantSource(targetTable) {
   }
 
   saveStateToSession();
+  if (typeof setHeaderBoBadge === 'function') setHeaderBoBadge(getActiveBoLabel());
+  syncTenantHamburgerMenu();
   setupRealtimeSubscription();
   fetchTableData();
-  renderHamburgerMenuContent();
-  updateActiveBoBadge();
-}
-
-function renderHamburgerMenuContent() {
-  const container = document.getElementById('custom-hamburger-content');
-  if (!container) return;
-
-  let html = '';
-
-  // --- TOGGLE PBC & PBM BERDASARKAN BO ---
-  if (userBo === 'tcbu') {
-    // Bisa beralih PBC dan PBM
-    html += `
-      <div class="p-1 flex gap-1 bg-[#f1f3f4] dark:bg-[#1e1e1e] mx-2 my-1.5 rounded-lg border border-[#dadce0] dark:border-[#3c4043]">
-        <button onclick="switchTenantSource('tenant'); toggleHamburgerMenu();" 
-                class="flex-1 py-1 px-2 text-center rounded-md font-semibold text-xs transition cursor-pointer ${currentSourceTable === 'tenant' ? 'bg-[#1a73e8] text-white shadow-sm' : 'text-[#5f6368] dark:text-[#bdc1c6] hover:bg-slate-200 dark:hover:bg-slate-700'}">
-          PBC
-        </button>
-        <button onclick="switchTenantSource('tenant_pbm'); toggleHamburgerMenu();" 
-                class="flex-1 py-1 px-2 text-center rounded-md font-semibold text-xs transition cursor-pointer ${currentSourceTable === 'tenant_pbm' ? 'bg-[#1a73e8] text-white shadow-sm' : 'text-[#5f6368] dark:text-[#bdc1c6] hover:bg-slate-200 dark:hover:bg-slate-700'}">
-          PBM
-        </button>
-      </div>
-    `;
-  } else if (userBo === 'pbm') {
-    // Hanya PBM
-    html += `
-      <div class="px-3 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center justify-between">
-        <span>Tipe: PBM</span>
-        <span class="text-[10px] bg-emerald-100 dark:bg-emerald-950 px-1.5 py-0.5 rounded border border-emerald-500/30">Aktif</span>
-      </div>
-    `;
-  } else {
-    // Default PBC (termasuk userBo === 'pbc')
-    html += `
-      <div class="px-3 py-2 text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center justify-between">
-        <span>Tipe: PBC</span>
-        <span class="text-[10px] bg-blue-100 dark:bg-blue-950 px-1.5 py-0.5 rounded border border-blue-500/30">Aktif</span>
-      </div>
-    `;
-  }
-
-  html += `<div class="border-t border-[#dadce0] dark:border-[#3c4043] my-1"></div>`;
-
-  // --- MENU CRUD & EXPORT ---
-  if (canWriteTenant()) {
-    html += `
-      <button onclick="openModal('add'); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-        <span>Tambah Data ${currentSourceTable === 'tenant_pbm' ? 'PBM' : 'PBC'}</span>
-      </button>
-    `;
-  }
-
-  html += `
-    <button onclick="exportCSV(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-      <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-      <span>Export CSV</span>
-    </button>
-  `;
-
-  container.innerHTML = html;
 }
 
 function escapeHtml(str) {
@@ -193,7 +128,6 @@ function escapeHtml(str) {
     .replace(/'/g, '');
 }
 
-// Helper untuk mengambil nilai paling baru dari data array JSONB / string
 function parseJsonbFirst(val) {
   if (!val) return '-';
   if (Array.isArray(val)) return val[0] || '-';
@@ -201,7 +135,7 @@ function parseJsonbFirst(val) {
     try {
       const parsed = JSON.parse(val);
       if (Array.isArray(parsed)) return parsed[0] || '-';
-    } catch (e) {
+    } catch {
       return val;
     }
   }
@@ -209,9 +143,7 @@ function parseJsonbFirst(val) {
 }
 
 function setupRealtimeSubscription() {
-  if (realtimeChannel) {
-    _supabase.removeChannel(realtimeChannel);
-  }
+  if (realtimeChannel) _supabase.removeChannel(realtimeChannel);
 
   realtimeChannel = _supabase
     .channel(`public:${currentSourceTable}`)
@@ -225,103 +157,56 @@ document.addEventListener('DOMContentLoaded', () => {
   initUserBoAccess();
   initTableFilter();
 
-  if (!canWriteTenant()) {
-    const badge = document.getElementById('readOnlyBadge');
-    if (badge) badge.classList.remove('hidden');
-  }
-
   if (typeof renderHeader === 'function') {
     renderHeader({
-      subtitle: "Tenant",
-      hamburgerItems: []
+      title: 'Tenant',
+      moduleKey: 'tenant',
+      showBoBadge: true,
+      activeBoLabel: getActiveBoLabel(),
+      showReadOnlyBadge: true,
+      countLabel: 'Total Tenant',
+      searchPlaceholder: 'Cari lokasi, nama toko, penyewa...',
+      searchTrigger: 'enter',
+      initialSearch: globalSearchQuery,
+      showHamburger: true,
+      onSearch: (val) => {
+        globalSearchQuery = val;
+        if (tableFilter) tableFilter.globalSearchQuery = globalSearchQuery;
+        currentPage = 1;
+        saveStateToSession();
+        fetchTableData();
+      }
     });
   }
 
-  renderHamburgerMenuContent();
-  updateActiveBoBadge();
-
-  if (globalSearchQuery) {
-    const searchInput = document.getElementById('globalSearchInput');
-    const btnClear = document.getElementById('btnClearSearch');
-    if (searchInput) searchInput.value = globalSearchQuery;
-    if (btnClear) btnClear.classList.remove('hidden');
-  }
-
+  syncTenantHamburgerMenu();
   fetchTableData();
   setupRealtimeSubscription();
 });
 
-document.addEventListener('click', (e) => {
-  const btn = e.target.closest('#hamburgerBtn');
-  const dropdown = document.getElementById('customDropdownMenu');
-
-  if (btn) {
-    e.stopPropagation();
-    toggleHamburgerMenu(e);
-    return;
-  }
-
-  if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
-    dropdown.classList.add('hidden');
-  }
-});
-
-function triggerGlobalSearch() {
-  const val = document.getElementById('globalSearchInput').value.trim();
-  globalSearchQuery = val;
-  if (tableFilter) tableFilter.globalSearchQuery = globalSearchQuery;
-  currentPage = 1;
-  document.getElementById('btnClearSearch').classList.toggle('hidden', val === '');
-  saveStateToSession();
-  fetchTableData();
-}
-
-function clearGlobalSearch() {
-  document.getElementById('globalSearchInput').value = '';
-  document.getElementById('btnClearSearch').classList.add('hidden');
-  globalSearchQuery = '';
-  if (tableFilter) tableFilter.globalSearchQuery = '';
-  currentPage = 1;
-  saveStateToSession();
-  fetchTableData();
-}
-
 function applySupabaseFilters(query) {
-  if (tableFilter) {
-    tableFilter.globalSearchQuery = globalSearchQuery;
-  }
+  if (tableFilter) tableFilter.globalSearchQuery = globalSearchQuery;
 
   if (globalSearchQuery) {
     const rawTerm = globalSearchQuery.trim();
     const q = `%${rawTerm}%`;
-
     const searchConditions = [
-      `lokasi.ilike.${q}`,
-      `nama_toko.ilike.${q}`,
-      `tipe.ilike.${q}`,
-      `penyewa.ilike.${q}`,
-      `status.ilike.${q}`,
-      `komoditi.ilike.${q}`,
-      `cp.ilike.${q}`
+      `lokasi.ilike.${q}`, `nama_toko.ilike.${q}`, `tipe.ilike.${q}`,
+      `penyewa.ilike.${q}`, `status.ilike.${q}`, `komoditi.ilike.${q}`, `cp.ilike.${q}`
     ];
-
-    if (!isNaN(rawTerm) && rawTerm !== '') {
-      searchConditions.push(`no.eq.${parseInt(rawTerm, 10)}`);
-    }
-
+    if (!isNaN(rawTerm) && rawTerm !== '') searchConditions.push(`no.eq.${parseInt(rawTerm, 10)}`);
     query = query.or(searchConditions.join(','));
   }
 
   if (tableFilter && typeof tableFilter.applyToSupabaseQuery === 'function') {
     query = tableFilter.applyToSupabaseQuery(query, []);
   }
-
   return query;
 }
 
 async function fetchTableData() {
   const tbody = document.getElementById('tableBody');
-  tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Memuat data ${currentSourceTable === 'tenant_pbm' ? 'PBM' : 'PBC'}...</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Memuat data ${getActiveBoLabel()}...</td></tr>`;
 
   try {
     let dataQuery = _supabase.from(currentSourceTable).select('*');
@@ -341,29 +226,20 @@ async function fetchTableData() {
     if (globalSearchQuery) {
       const term = globalSearchQuery.trim().toLowerCase();
       rows = rows.filter(row => {
-        const noMatch = String(row.no || '').toLowerCase().includes(term);
-        const lokasiMatch = String(row.lokasi || '').toLowerCase().includes(term);
-        const tokoMatch = String(row.nama_toko || '').toLowerCase().includes(term);
-        const luasMatch = String(row.luas || '').toLowerCase().includes(term);
-        const tipeMatch = String(row.tipe || '').toLowerCase().includes(term);
-        const penyewaMatch = String(row.penyewa || '').toLowerCase().includes(term);
-        const statusMatch = String(row.status || '').toLowerCase().includes(term);
-        const komoditiMatch = String(row.komoditi || '').toLowerCase().includes(term);
-        const cpMatch = String(row.cp || '').toLowerCase().includes(term);
-        const validasiMatch = String(parseJsonbFirst(row.validasi)).toLowerCase().includes(term);
-        const updateMatch = String(parseJsonbFirst(row.update)).toLowerCase().includes(term);
-
-        return noMatch || lokasiMatch || tokoMatch || luasMatch || tipeMatch || 
-               penyewaMatch || statusMatch || komoditiMatch || cpMatch || 
-               validasiMatch || updateMatch;
+        const fields = [
+          row.no, row.lokasi, row.nama_toko, row.luas, row.tipe,
+          row.penyewa, row.status, row.komoditi, row.cp,
+          parseJsonbFirst(row.validasi), parseJsonbFirst(row.update)
+        ];
+        return fields.some(f => String(f || '').toLowerCase().includes(term));
       });
     }
 
     totalRows = rows.length;
-    document.getElementById('totalDataCount').innerText = totalRows;
+    if (typeof setHeaderCount === 'function') setHeaderCount(totalRows);
 
     if (totalRows === 0) {
-      tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data tenant (${currentSourceTable === 'tenant_pbm' ? 'PBM' : 'PBC'}) tidak ditemukan.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data tenant (${getActiveBoLabel()}) tidak ditemukan.</td></tr>`;
       fetchedData = [];
       updatePaginationUI();
       if (tableFilter) tableFilter.updateButtonStyles();
@@ -381,7 +257,6 @@ async function fetchTableData() {
     fetchedData.forEach(row => rawDataMap.set(row.no, row));
 
     renderTable();
-
   } catch (err) {
     console.error(err);
     tbody.innerHTML = `<tr><td colspan="11" class="p-6 text-center text-red-500 font-medium">Gagal memuat data dari Supabase.<br><span class="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">Error: ${escapeHtml(err.message)}</span></td></tr>`;
@@ -453,18 +328,13 @@ function showHistoryModal(no) {
   if (!data) return;
 
   const historyList = document.getElementById('historyListContent');
-  
-  let validasiArr = [];
-  if (Array.isArray(data.validasi)) {
-    validasiArr = data.validasi;
-  } else if (data.validasi) {
+  let validasiArr = Array.isArray(data.validasi) ? data.validasi : (data.validasi ? [data.validasi] : []);
+  let updateArr = Array.isArray(data.update) ? data.update : (data.update ? [data.update] : []);
+
+  if (typeof data.validasi === 'string') {
     try { validasiArr = JSON.parse(data.validasi); } catch { validasiArr = [data.validasi]; }
   }
-
-  let updateArr = [];
-  if (Array.isArray(data.update)) {
-    updateArr = data.update;
-  } else if (data.update) {
+  if (typeof data.update === 'string') {
     try { updateArr = JSON.parse(data.update); } catch { updateArr = [data.update]; }
   }
 
@@ -474,16 +344,13 @@ function showHistoryModal(no) {
   if (validasiArr.length === 0 || (validasiArr.length === 1 && !validasiArr[0])) {
     historyList.innerHTML = `<div class="text-[#5f6368] dark:text-[#9aa0a6] text-center italic py-2">Belum ada riwayat validasi</div>`;
   } else {
-    let itemsHtml = '';
     const maxLength = Math.max(validasiArr.length, updateArr.length);
-
+    let itemsHtml = '';
     for (let i = 0; i < maxLength; i++) {
-      const dateVal = updateArr[i] || '-';
-      const statusVal = validasiArr[i] || '-';
       itemsHtml += `
         <div class="flex items-center justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#2d2d2d] last:border-0">
-          <span class="font-bold text-[#1a73e8] dark:text-[#8ab4f8]">${escapeHtml(dateVal)}</span>
-          <span class="font-medium text-[#202124] dark:text-[#e8eaed]">${escapeHtml(statusVal)}</span>
+          <span class="font-bold text-[#1a73e8] dark:text-[#8ab4f8]">${escapeHtml(updateArr[i] || '-')}</span>
+          <span class="font-medium text-[#202124] dark:text-[#e8eaed]">${escapeHtml(validasiArr[i] || '-')}</span>
         </div>`;
     }
     historyList.innerHTML = itemsHtml;
@@ -497,9 +364,7 @@ function closeHistoryModal() {
 }
 
 function toggleFilterMenu(columnKey, event) {
-  if (tableFilter) {
-    tableFilter.toggleMenu(columnKey, event, fetchedData);
-  }
+  if (tableFilter) tableFilter.toggleMenu(columnKey, event, fetchedData);
 }
 
 function applySort(direction) {
@@ -530,39 +395,18 @@ function updatePaginationUI() {
   document.getElementById('btnEnd').disabled = isLastPage;
 }
 
-function goToHome() {
-  if (currentPage !== 1) {
-    currentPage = 1;
-    fetchTableData();
-  }
-}
-
-function goToEnd() {
-  const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  if (currentPage !== totalPages) {
-    currentPage = totalPages;
-    fetchTableData();
-  }
-}
-
+function goToHome() { if (currentPage !== 1) { currentPage = 1; fetchTableData(); } }
+function goToEnd() { const tp = Math.ceil(totalRows / PAGE_SIZE) || 1; if (currentPage !== tp) { currentPage = tp; fetchTableData(); } }
 function changePage(delta) {
-  const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  const newPage = currentPage + delta;
-
-  if (newPage >= 1 && newPage <= totalPages) {
-    currentPage = newPage;
-    fetchTableData();
-  }
+  const tp = Math.ceil(totalRows / PAGE_SIZE) || 1;
+  const next = currentPage + delta;
+  if (next >= 1 && next <= tp) { currentPage = next; fetchTableData(); }
 }
-
 function jumpToPage() {
-  const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
-  const input = document.getElementById('jumpPageInput');
-  let val = parseInt(input.value, 10);
-
+  const tp = Math.ceil(totalRows / PAGE_SIZE) || 1;
+  let val = parseInt(document.getElementById('jumpPageInput').value, 10);
   if (isNaN(val) || val < 1) val = 1;
-  if (val > totalPages) val = totalPages;
-
+  if (val > tp) val = tp;
   currentPage = val;
   fetchTableData();
 }
@@ -580,8 +424,7 @@ function openModal(mode, data = null) {
 
   form.reset();
   document.getElementById('editNo').value = '';
-
-  const tagTabel = currentSourceTable === 'tenant_pbm' ? '(PBM)' : '(PBC)';
+  const tagTabel = `(${getActiveBoLabel()})`;
 
   if (mode === 'add') {
     title.innerText = `Tambah Tenant Baru ${tagTabel}`;
@@ -633,29 +476,22 @@ async function saveData(e) {
   try {
     if (editNo) {
       const existingData = rawDataMap.get(parseInt(editNo, 10)) || {};
+      validasiArray = Array.isArray(existingData.validasi) ? [...existingData.validasi] : (existingData.validasi ? [existingData.validasi] : []);
+      updateArray = Array.isArray(existingData.update) ? [...existingData.update] : (existingData.update ? [existingData.update] : []);
 
-      if (Array.isArray(existingData.validasi)) {
-        validasiArray = [...existingData.validasi];
-      } else if (existingData.validasi) {
+      if (typeof existingData.validasi === 'string') {
         try { validasiArray = JSON.parse(existingData.validasi); } catch { validasiArray = [existingData.validasi]; }
       }
-
-      if (Array.isArray(existingData.update)) {
-        updateArray = [...existingData.update];
-      } else if (existingData.update) {
+      if (typeof existingData.update === 'string') {
         try { updateArray = JSON.parse(existingData.update); } catch { updateArray = [existingData.update]; }
       }
 
       if (!Array.isArray(validasiArray)) validasiArray = [validasiArray];
       if (!Array.isArray(updateArray)) updateArray = [updateArray];
 
-      const lastValidasi = validasiArray[0] || '';
-
-      if (newValidasiInput !== lastValidasi) {
-        if (newValidasiInput) {
-          validasiArray.unshift(newValidasiInput);
-          updateArray.unshift(currentDate);
-        }
+      if (newValidasiInput && newValidasiInput !== (validasiArray[0] || '')) {
+        validasiArray.unshift(newValidasiInput);
+        updateArray.unshift(currentDate);
       }
 
       const payload = {
@@ -672,11 +508,7 @@ async function saveData(e) {
         update: updateArray
       };
 
-      const { error } = await _supabase
-        .from(currentSourceTable)
-        .update(payload)
-        .eq('no', editNo);
-
+      const { error } = await _supabase.from(currentSourceTable).update(payload).eq('no', editNo);
       if (error) throw error;
     } else {
       if (newValidasiInput) {
@@ -685,17 +517,10 @@ async function saveData(e) {
       }
 
       const { data: maxNoData, error: maxNoError } = await _supabase
-        .from(currentSourceTable)
-        .select('no')
-        .order('no', { ascending: false })
-        .limit(1);
-
+        .from(currentSourceTable).select('no').order('no', { ascending: false }).limit(1);
       if (maxNoError) throw maxNoError;
 
-      let nextNo = 1;
-      if (maxNoData && maxNoData.length > 0 && maxNoData[0].no) {
-        nextNo = parseInt(maxNoData[0].no, 10) + 1;
-      }
+      const nextNo = (maxNoData?.[0]?.no ? parseInt(maxNoData[0].no, 10) : 0) + 1;
 
       const payload = {
         no: nextNo,
@@ -712,17 +537,13 @@ async function saveData(e) {
         update: updateArray
       };
 
-      const { error } = await _supabase
-        .from(currentSourceTable)
-        .insert([payload]);
-
+      const { error } = await _supabase.from(currentSourceTable).insert([payload]);
       if (error) throw error;
     }
 
     closeModal();
     if (tableFilter) tableFilter.dbFilterOptions = {};
     await fetchTableData();
-
   } catch (err) {
     alert('Gagal menyimpan data tenant: ' + err.message);
   }
@@ -735,22 +556,15 @@ async function deleteDataInModal() {
   }
 
   const no = document.getElementById('editNo').value;
-  if (!no) return;
-
-  if (!confirm(`Apakah Anda yakin ingin menghapus data tenant #${no}?`)) return;
+  if (!no || !confirm(`Apakah Anda yakin ingin menghapus data tenant #${no}?`)) return;
 
   try {
-    const { error } = await _supabase
-      .from(currentSourceTable)
-      .delete()
-      .eq('no', no);
-
+    const { error } = await _supabase.from(currentSourceTable).delete().eq('no', no);
     if (error) throw error;
 
     closeModal();
     if (tableFilter) tableFilter.dbFilterOptions = {};
     await fetchTableData();
-
   } catch (err) {
     alert('Gagal menghapus data tenant: ' + err.message);
   }
@@ -781,15 +595,12 @@ async function exportCSV() {
       csvRows.push(values.join(','));
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + csvRows.join('\n');
-    const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `${currentSourceTable}_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute('href', encodeURI('data:text/csv;charset=utf-8,' + csvRows.join('\n')));
+    link.setAttribute('download', `${currentSourceTable}_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-
   } catch (err) {
     alert('Gagal mengunduh CSV: ' + err.message);
   }

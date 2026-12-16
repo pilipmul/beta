@@ -1,8 +1,9 @@
 /**
  * TableFilterManager
  * Reusable class for cascading column filters with auto-injected popover UI,
- * Excel-style date tree filtering, automatic sessionStorage persistence,
- * PostgREST query escaping, and adaptive light/dark theme support.
+ * Sort A-Z / Z-A controls, Excel-style date tree filtering,
+ * automatic sessionStorage persistence, PostgREST query escaping,
+ * and adaptive light/dark theme support.
  */
 class TableFilterManager {
   /** @type {TableFilterManager | null} */
@@ -39,6 +40,8 @@ class TableFilterManager {
     this.baseQueryModifier = options.baseQueryModifier ?? null;
     this.onFilterChange = options.onFilterChange ?? null;
     this.onAfterApply = options.onAfterApply ?? null;
+    this.onSort = options.onSort ?? null;
+    this.showSort = options.showSort !== false;
 
     this.storageKey = options.storageKey ?? null;
     this.defaultFilters = options.defaultFilters ?? {};
@@ -65,6 +68,8 @@ class TableFilterManager {
     this.applyBtnEl = document.getElementById(options.applyBtnId ?? 'btnFilterApply');
     this.clearBtnEl = document.getElementById(options.clearBtnId ?? 'btnFilterClear');
     this.closeBtnEl = document.getElementById(options.closeBtnId ?? 'btnFilterClose');
+    this.sortAscBtnEl = document.getElementById(options.sortAscBtnId ?? 'btnFilterSortAsc');
+    this.sortDescBtnEl = document.getElementById(options.sortDescBtnId ?? 'btnFilterSortDesc');
 
     this.loadFromSession();
     this.#setupAccessibility();
@@ -78,9 +83,31 @@ class TableFilterManager {
   #ensurePopoverElement() {
     if (document.getElementById(this.popoverId)) return;
 
+    const sortSectionHtml = this.showSort
+      ? `
+        <div class="grid grid-cols-2 gap-1.5 mb-1.5 pb-1.5 border-b border-[#dadce0] dark:border-[#3c4043]">
+          <button
+            type="button"
+            id="btnFilterSortAsc"
+            class="flex items-center justify-center gap-1 px-2 py-1 bg-[#f1f3f4] dark:bg-[#2d2d2d] hover:bg-[#e8f0fe] dark:hover:bg-[#2c384e] text-[#202124] dark:text-[#e8eaed] rounded transition-colors font-medium text-[11px] cursor-pointer"
+          >
+            <span>↑</span> A-Z
+          </button>
+          <button
+            type="button"
+            id="btnFilterSortDesc"
+            class="flex items-center justify-center gap-1 px-2 py-1 bg-[#f1f3f4] dark:bg-[#2d2d2d] hover:bg-[#e8f0fe] dark:hover:bg-[#2c384e] text-[#202124] dark:text-[#e8eaed] rounded transition-colors font-medium text-[11px] cursor-pointer"
+          >
+            <span>↓</span> Z-A
+          </button>
+        </div>
+      `
+      : '';
+
     const wrapper = document.createElement('div');
     wrapper.innerHTML = `
       <div id="${this.popoverId}" class="hidden absolute z-[10005] w-56 bg-white dark:bg-[#202124] border border-[#dadce0] dark:border-[#3c4043] rounded-lg shadow-xl p-2 text-[#202124] dark:text-[#e8eaed] select-none">
+        ${sortSectionHtml}
         <div class="mb-1.5">
           <input
             type="text"
@@ -145,6 +172,18 @@ class TableFilterManager {
 
   #bindEvents() {
     const { signal } = this.#abortController;
+
+    this.sortAscBtnEl?.addEventListener(
+      'click',
+      () => this.#triggerSort('asc'),
+      { signal }
+    );
+
+    this.sortDescBtnEl?.addEventListener(
+      'click',
+      () => this.#triggerSort('desc'),
+      { signal }
+    );
 
     if (this.searchInputEl) {
       this.searchInputEl.setAttribute('autocomplete', 'off');
@@ -217,6 +256,24 @@ class TableFilterManager {
       },
       { signal }
     );
+  }
+
+  #triggerSort(direction) {
+    const col = this.activeFilterColumn;
+    if (!col) return;
+
+    if (typeof this.onSort === 'function') {
+      this.closePopover();
+      this.onSort(direction, col);
+      return;
+    }
+
+    if (typeof window.applySort === 'function') {
+      window.applySort(direction, col);
+      return;
+    }
+
+    this.closePopover();
   }
 
   bindGlobalHelpers() {

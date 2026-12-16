@@ -220,13 +220,13 @@
     }
   }
 
-  function injectBellUI() {
+function injectBellUI() {
     if (document.getElementById("djurnalNotifBtn")) return;
 
     const topHamburger = document.getElementById("hamburgerBtn");
     const tasksControls = document.querySelector(".header-controls");
     const pageHeader = Array.from(document.querySelectorAll("header")).find(
-      (h) => !h.closest("#sidebar")
+      (h) => !h.closest("#sidebar") && !h.closest("#global-header")
     );
 
     if (topHamburger && topHamburger.parentElement) {
@@ -252,21 +252,25 @@
     } else if (pageHeader) {
       const isDarkHeader = pageHeader.classList.contains("bg-slate-900");
       const btnStyleClass = isDarkHeader
-        ? "p-1.5 sm:p-2 rounded-lg sm:rounded-xl border bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white"
-        : "p-1.5 sm:p-2 rounded-lg sm:rounded-xl border bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700";
+        ? "h-7 w-7 sm:h-8 sm:w-8 rounded-lg border bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white"
+        : "h-7 w-7 sm:h-8 sm:w-8 rounded-lg border bg-[#f1f3f4] dark:bg-[#2d2d2d] text-slate-600 dark:text-slate-300 border-[#dadce0] dark:border-[#3c4043] hover:bg-slate-200 dark:hover:bg-slate-700";
 
       const wrapper = document.createElement("div");
       wrapper.id = "djurnalNotifWrapper";
       wrapper.className = "relative inline-flex items-center shrink-0";
-      wrapper.innerHTML = buildTopBellInnerHtml(btnStyleClass);
+      wrapper.innerHTML = buildTopBellInnerHtml(btnStyleClass, "w-3.5 h-3.5 sm:w-4 sm:h-4");
 
-      const headerRow = pageHeader.querySelector("div.flex.justify-between, div.flex.items-center") || pageHeader;
-      const rightActionGroup = headerRow.lastElementChild;
+      // Jika <header> langsung flex (seperti access.html), ambil anak langsung terakhir (grup kanan)
+      const isDirectFlex = pageHeader.classList.contains("flex");
+      const targetRow = isDirectFlex
+        ? pageHeader
+        : (pageHeader.querySelector(":scope > div.flex") || pageHeader);
+      const rightActionGroup = targetRow.lastElementChild;
 
-      if (rightActionGroup && rightActionGroup !== headerRow && rightActionGroup.classList.contains("flex")) {
-        rightActionGroup.insertBefore(wrapper, rightActionGroup.firstChild);
+      if (rightActionGroup && rightActionGroup.classList.contains("flex")) {
+        rightActionGroup.appendChild(wrapper);
       } else {
-        headerRow.appendChild(wrapper);
+        targetRow.appendChild(wrapper);
       }
     } else {
       const btnStyleClass = "p-2 rounded-xl border bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 shadow-xs";

@@ -77,3 +77,13 @@
     margin-left: 2.75rem !important;
   }
 }
+
+/* ==========================================
+   UNIFIED MODULE TOPBAR (KONSISTEN DI SEMUA MODUL)
+   ========================================== */
+#djurnalModuleHeader {
+  height: 49px !important;
+  min-height: 49px !important;
+  max-height: 49px !important;
+  box-sizing: border-box !important;
+}

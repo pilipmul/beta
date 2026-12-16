@@ -19,10 +19,13 @@ let searchQuery = "";
 let collapsedGroups = {};
 
 function canWriteTasks() {
-    if (typeof window.canWriteModule === 'function') {
-        return window.canWriteModule('tasks') || window.canWriteModule('task');
+    if (window.tasksAccessLevel === 'W' || window.tasksAccessLevel === 'R') {
+        return window.tasksAccessLevel === 'W';
     }
-    return window.tasksAccessLevel === 'W';
+    if (typeof window.canWriteModule === 'function') {
+        return window.canWriteModule('task') || window.canWriteModule('tasks');
+    }
+    return false;
 }
 
 // AMBIL AKUN USER YANG LOGIN DARI STORAGE
@@ -41,10 +44,12 @@ function getCurrentUser() {
 }
 
 function applyTasksReadOnlyUI() {
-    if (canWriteTasks()) return;
+    const isReadOnly = !canWriteTasks();
+    if (typeof window.setHeaderReadOnly === 'function') {
+        window.setHeaderReadOnly(isReadOnly);
+    }
 
-    const badge = document.getElementById('readOnlyBadge');
-    if (badge) badge.classList.remove('hidden');
+    if (!isReadOnly) return;
 
     const addTaskContainer = document.getElementById('addTaskContainer');
     if (addTaskContainer) addTaskContainer.style.display = 'none';
@@ -64,26 +69,49 @@ function applyTasksReadOnlyUI() {
     });
 }
 
+function setupTasksHamburgerMenu() {
+    if (typeof window.renderHamburgerItems !== 'function') return;
+
+    const allowWrite = canWriteTasks();
+    const actions = [
+        {
+            label: "New List / Group",
+            hidden: !allowWrite,
+            icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+            onClick: () => openNewListModal()
+        },
+        {
+            label: "Sinkronkan Data",
+            icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>`,
+            onClick: () => fetchTasksFromSOT()
+        }
+    ];
+
+    window.renderHamburgerItems({
+        activeBoLabel: '',
+        actions
+    });
+}
+
 // INISIALISASI HALAMAN SAAT DOM SIAP
 document.addEventListener("DOMContentLoaded", function() {
-    const allowWrite = canWriteTasks();
-    const hamburgerItems = [];
-
-    if (allowWrite) {
-        hamburgerItems.push({
-            label: "New List / Group",
-            icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
-            onClick: "openNewListModal()"
-        });
-    }
-
     if (typeof renderHeader === 'function') {
         renderHeader({
-            subtitle: "Tasks Management",
-            hamburgerItems: hamburgerItems
+            title: "Tasks",
+            moduleKey: "task",
+            showReadOnlyBadge: true,
+            countLabel: "Total Tugas",
+            countId: "totalDataCount",
+            showSearch: true,
+            searchPlaceholder: "Cari tugas...",
+            searchTrigger: "input",
+            initialSearch: searchQuery,
+            onSearch: (val) => handleGlobalSearch(val),
+            showHamburger: true
         });
     }
 
+    setupTasksHamburgerMenu();
     applyTasksReadOnlyUI();
     setupEventListeners();
     fetchTasksFromSOT();
@@ -100,12 +128,6 @@ function setupEventListeners() {
     // Tombol Aksi Header
     document.getElementById('btnCreateNewList')?.addEventListener('click', openNewListModal);
     document.getElementById('btnSortOrder')?.addEventListener('click', toggleSortOrder);
-
-    // Input Pencarian Real-Time
-    const localSearch = document.getElementById('taskLocalSearchInput');
-    localSearch?.addEventListener('input', handleLocalSearch);
-    localSearch?.addEventListener('keyup', handleLocalSearch);
-    document.getElementById('btnClearLocalSearch')?.addEventListener('click', clearLocalSearch);
 
     // Tambah Tugas Input
     document.getElementById('btnAddTask')?.addEventListener('click', addTask);
@@ -220,7 +242,7 @@ async function saveTaskToSupabase(taskData) {
             important: Boolean(taskData.important),
             completed: Boolean(taskData.completed),
             listName: taskData.listName || "",
-            pic: taskData.pic || currentUser // Otomatis terisi nama user login
+            pic: taskData.pic || currentUser
         };
 
         const { error } = await _supabase
@@ -633,68 +655,18 @@ function createTaskElement(t) {
     return item;
 }
 
-function handleLocalSearch() {
-    const inp = document.getElementById('taskLocalSearchInput');
-    const btn = document.getElementById('btnClearLocalSearch');
-    
-    if (inp && btn) {
-        btn.style.display = (inp.value.trim() !== '') ? 'block' : 'none';
-    }
-    
-    triggerGlobalSearch();
-}
-
-function clearLocalSearch() {
-    const inp = document.getElementById('taskLocalSearchInput');
-    const btn = document.getElementById('btnClearLocalSearch');
-    if (inp) inp.value = '';
-    if (btn) btn.style.display = 'none';
-    
-    clearGlobalSearch();
-}
-
-function triggerGlobalSearch() {
-    const localInput = document.getElementById('taskLocalSearchInput');
-    const globalInput = document.getElementById('globalSearchInput');
-    const btnClearLocal = document.getElementById('btnClearLocalSearch');
-    const btnClearGlobal = document.getElementById('btnClearSearch');
-
-    let query = "";
-    if (localInput && localInput.value.trim() !== "") {
-        query = localInput.value.toLowerCase().trim();
-    } else if (globalInput && globalInput.value.trim() !== "") {
-        query = globalInput.value.toLowerCase().trim();
-    }
-
-    searchQuery = query;
-
-    if (btnClearLocal) {
-        btnClearLocal.style.display = (localInput && localInput.value.trim() !== "") ? 'block' : 'none';
-    }
-    if (btnClearGlobal) {
-        if (searchQuery !== "") {
-            btnClearGlobal.classList.remove('hidden');
-        } else {
-            btnClearGlobal.classList.add('hidden');
-        }
-    }
-
+function handleGlobalSearch(val = '') {
+    searchQuery = String(val || '').toLowerCase().trim();
     renderTasks();
+}
+
+function triggerGlobalSearch(val) {
+    const input = document.getElementById('globalSearchInput');
+    handleGlobalSearch(val !== undefined ? val : (input ? input.value : ''));
 }
 
 function clearGlobalSearch() {
-    const localInput = document.getElementById('taskLocalSearchInput');
-    const globalInput = document.getElementById('globalSearchInput');
-    const btnClearLocal = document.getElementById('btnClearLocalSearch');
-    const btnClearGlobal = document.getElementById('btnClearSearch');
-
-    if (localInput) localInput.value = '';
-    if (globalInput) globalInput.value = '';
-    if (btnClearLocal) btnClearLocal.style.display = 'none';
-    if (btnClearGlobal) btnClearGlobal.classList.add('hidden');
-
-    searchQuery = '';
-    renderTasks();
+    handleGlobalSearch('');
 }
 
 function toggleSortOrder() {
@@ -810,6 +782,11 @@ function renderTasks() {
             (t.title && t.title.toLowerCase().includes(searchQuery)) ||
             (t.note && t.note.toLowerCase().includes(searchQuery))
         );
+    }
+
+    // Update counter di topbar terpusat
+    if (typeof window.setHeaderCount === 'function') {
+        window.setHeaderCount(filtered.length);
     }
 
     // 3. Pengurutan (Sort by Due Date / Completion)

@@ -23,7 +23,7 @@ let tableFilter;
 // PEMBACAAN DATA USER & CABANG BO DARI STORAGE
 let usernameFromStorage = "Tamu";
 let userRawBo = "pbc";
-let isSuperAdmin = false;
+const isSuperAdmin = typeof window.isSuperAdminUser === "function" ? window.isSuperAdminUser() : false;
 
 try {
   const rawSession = localStorage.getItem("user") || sessionStorage.getItem("user");
@@ -33,9 +33,6 @@ try {
     if (uData) {
       if (uData.nama || uData.username) {
         usernameFromStorage = uData.nama || uData.username;
-      }
-      if (usernameFromStorage.trim().toLowerCase() === "dede hidayat") {
-        isSuperAdmin = true;
       }
       if (uData.bo) {
         userRawBo = String(uData.bo).trim().toLowerCase();
@@ -59,20 +56,18 @@ if (!CAN_SWITCH_BO) {
 }
 
 function canWriteRkm() {
-  if (isSuperAdmin) return true;
   if (typeof window.canWriteModule === "function") {
     return window.canWriteModule("rkm");
   }
-  return window.rkmAccessLevel === "W";
+  return isSuperAdmin || window.rkmAccessLevel === "W";
 }
 
 let globalSearchQuery = sessionStorage.getItem("rkm_globalSearchQuery") || "";
 let sortConfig = JSON.parse(sessionStorage.getItem("rkm_sortConfig")) || { column: null, direction: null };
 
 function updateHeaderBoTitle() {
-  const titleEl = document.getElementById("rkmPageTitle");
-  if (titleEl) {
-    titleEl.innerText = `Rencana Kerja Mingguan — ${activeBo.toUpperCase()}`;
+  if (typeof window.setHeaderBoBadge === "function") {
+    window.setHeaderBoBadge(activeBo.toUpperCase());
   }
 }
 
@@ -117,69 +112,32 @@ function saveStateToSession() {
   if (tableFilter) tableFilter.saveToSession();
 }
 
-function toggleHamburgerMenu(e) {
-  if (e) e.stopPropagation();
-  const dropdown = document.getElementById("customDropdownMenu");
-  const container = document.getElementById("custom-hamburger-content");
-  if (!dropdown) return;
-
-  if (container) {
-    renderHamburgerMenuContent();
-  }
-  dropdown.classList.toggle("hidden");
-}
-
 function renderHamburgerMenuContent() {
-  const container = document.getElementById("custom-hamburger-content");
-  if (!container) return;
+  if (typeof window.renderHamburgerItems !== "function") return;
 
-  const items = [];
-
-  // Toggle PBC / PBM khusus user TCBU & Super Admin
-  if (CAN_SWITCH_BO) {
-    items.push(`
-      <div class="px-3 py-2 border-b border-[#dadce0] dark:border-[#3c4043]">
-        <div class="grid grid-cols-2 gap-1 bg-[#f1f3f4] dark:bg-[#1e1e1e] p-1 rounded-lg">
-          <button type="button" onclick="switchActiveBo('pbc'); toggleHamburgerMenu();"
-            class="py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
-              activeBo === "pbc"
-                ? "bg-[#1a73e8] text-white shadow-xs"
-                : "text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white"
-            }">
-            PBC
-          </button>
-          <button type="button" onclick="switchActiveBo('pbm'); toggleHamburgerMenu();"
-            class="py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
-              activeBo === "pbm"
-                ? "bg-[#1a73e8] text-white shadow-xs"
-                : "text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white"
-            }">
-            PBM
-          </button>
-        </div>
-      </div>
-    `);
-  }
+  const actions = [];
 
   if (canWriteRkm()) {
-    items.push(`
-      <button type="button" onclick="openModal(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-        <span>New Agenda (${activeBo.toUpperCase()})</span>
-      </button>
-    `);
+    actions.push({
+      label: `New Agenda (${activeBo.toUpperCase()})`,
+      icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+      onClick: () => openModal()
+    });
   }
 
-  const borderClass = canWriteRkm() ? "border-t border-[#dadce0] dark:border-[#3c4043]" : "";
+  actions.push({
+    label: "Export PDF",
+    icon: `<svg class="w-4 h-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>`,
+    onClick: () => exportToPDF()
+  });
 
-  items.push(`
-    <button type="button" onclick="exportToPDF(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer ${borderClass}">
-      <svg class="w-4 h-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-      <span>Export PDF</span>
-    </button>
-  `);
-
-  container.innerHTML = items.join("");
+  window.renderHamburgerItems({
+    userBo: userRawBo,
+    activeBoLabel: activeBo.toUpperCase(),
+    canSwitchBo: CAN_SWITCH_BO,
+    onSwitchBo: (bo) => switchActiveBo(bo),
+    actions
+  });
 }
 
 function escapeHtml(str) {
@@ -194,44 +152,32 @@ function escapeHtml(str) {
 
 document.addEventListener("DOMContentLoaded", () => {
   initTableFilter();
-  updateHeaderBoTitle();
-
-  if (!canWriteRkm()) {
-    const badge = document.getElementById("readOnlyBadge");
-    if (badge) badge.classList.remove("hidden");
-  }
-
-  const hamburgerMenuOptions = [];
-  if (canWriteRkm()) {
-    hamburgerMenuOptions.push({
-      label: `New Agenda (${activeBo.toUpperCase()})`,
-      icon: `<svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
-      onClick: "openModal()"
-    });
-  }
-
-  hamburgerMenuOptions.push({
-    label: "Export PDF",
-    icon: `<svg class="w-4 h-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>`,
-    onClick: "exportToPDF()"
-  });
 
   if (typeof renderHeader === "function") {
     renderHeader({
-      subtitle: "Rapat Kerja Mingguan",
-      hamburgerItems: hamburgerMenuOptions
+      title: "Rencana Kerja Mingguan",
+      moduleKey: "rkm",
+      showBoBadge: true,
+      activeBoLabel: activeBo.toUpperCase(),
+      showReadOnlyBadge: true,
+      countLabel: "Total Agenda",
+      countId: "totalDataCount",
+      showSearch: true,
+      searchPlaceholder: "Cari agenda RKM...",
+      searchTrigger: "enter",
+      initialSearch: globalSearchQuery,
+      onSearch: (val) => {
+        globalSearchQuery = val;
+        if (tableFilter) tableFilter.globalSearchQuery = val;
+        currentPage = 1;
+        saveStateToSession();
+        processAndRenderData();
+      },
+      showHamburger: true
     });
   }
 
   renderHamburgerMenuContent();
-
-  if (globalSearchQuery) {
-    const searchInput = document.getElementById("globalSearchInput");
-    const btnClear = document.getElementById("btnClearSearch");
-    if (searchInput) searchInput.value = globalSearchQuery;
-    if (btnClear) btnClear.classList.remove("hidden");
-  }
-
   fetchTableData();
 
   _supabase
@@ -246,16 +192,6 @@ document.addEventListener("DOMContentLoaded", () => {
       fetchTableData();
     })
     .subscribe();
-});
-
-document.addEventListener("click", (e) => {
-  const dropdown = document.getElementById("customDropdownMenu");
-  const btn = document.getElementById("hamburgerBtn");
-  if (dropdown && !dropdown.classList.contains("hidden")) {
-    if (!dropdown.contains(e.target) && !btn?.contains(e.target)) {
-      dropdown.classList.add("hidden");
-    }
-  }
 });
 
 function focusPicInput() {
@@ -296,34 +232,6 @@ function renderPicTags() {
   if (inputSearch) {
     inputSearch.placeholder = selectedPicsArray.length > 0 ? "Tambah PIC..." : "PIC (Ketik untuk memilih...)";
   }
-}
-
-function handleSearchInput(input) {
-  const val = input.value;
-  const btnClear = document.getElementById("btnClearSearch");
-  if (btnClear) {
-    btnClear.classList.toggle("hidden", val.trim() === "");
-  }
-}
-
-function triggerGlobalSearch() {
-  const input = document.getElementById("globalSearchInput");
-  globalSearchQuery = input ? input.value.trim() : "";
-  if (tableFilter) tableFilter.globalSearchQuery = globalSearchQuery;
-  currentPage = 1;
-  saveStateToSession();
-  processAndRenderData();
-}
-
-function clearGlobalSearch() {
-  const input = document.getElementById("globalSearchInput");
-  if (input) input.value = "";
-  document.getElementById("btnClearSearch")?.classList.add("hidden");
-  globalSearchQuery = "";
-  if (tableFilter) tableFilter.globalSearchQuery = "";
-  currentPage = 1;
-  saveStateToSession();
-  processAndRenderData();
 }
 
 function getBoScopedData() {
@@ -395,7 +303,9 @@ function processAndRenderData() {
 
   filteredData = result;
   totalRows = filteredData.length;
-  document.getElementById("totalDataCount").innerText = totalRows;
+  if (typeof window.setHeaderCount === "function") {
+    window.setHeaderCount(totalRows);
+  }
 
   renderTablePage();
 }
@@ -424,6 +334,10 @@ function handleDeepLinkAfterLoad() {
     tableFilter.filterSelections = {};
     globalSearchQuery = "";
     tableFilter.globalSearchQuery = "";
+    const searchInput = document.getElementById("globalSearchInput");
+    const btnClear = document.getElementById("btnClearSearch");
+    if (searchInput) searchInput.value = "";
+    if (btnClear) btnClear.classList.add("hidden");
     saveStateToSession();
     processAndRenderData();
   }

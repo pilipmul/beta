@@ -30,14 +30,23 @@ const tableFilter = new TableFilterManager({
     currentPage = 1;
     saveStateToSession();
     fetchTableData();
+  },
+  onSort: (direction, column) => {
+    sortConfig = { column, direction };
+    currentPage = 1;
+    saveStateToSession();
+    fetchTableData();
   }
 });
 
 function canWriteLogistics() {
+  if (window.logisticsAccessLevel === 'W' || window.logisticsAccessLevel === 'R') {
+    return window.logisticsAccessLevel === 'W';
+  }
   if (typeof window.canWriteModule === 'function') {
     return window.canWriteModule('log');
   }
-  return window.logisticsAccessLevel === 'W';
+  return false;
 }
 
 function saveStateToSession() {
@@ -46,59 +55,51 @@ function saveStateToSession() {
   tableFilter.saveToSession();
 }
 
-function toggleConnDropdown(e) {
-  if (e) e.stopPropagation();
-  const dropdown = document.getElementById('customDropdownMenu');
-  if (dropdown) dropdown.classList.toggle('hidden');
+function setupLogisticsHamburgerMenu() {
+  if (typeof window.renderHamburgerItems !== 'function') return;
+
+  const actions = [
+    {
+      label: "New Trx",
+      hidden: !canWriteLogistics(),
+      icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+      onClick: () => openModal('add')
+    },
+    {
+      label: "Export CSV",
+      icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
+      onClick: () => openExportModal()
+    }
+  ];
+
+  window.renderHamburgerItems({
+    activeBoLabel: '',
+    actions
+  });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  const hamburgerMenuOptions = [];
-  if (canWriteLogistics()) {
-    hamburgerMenuOptions.push({
-      label: "New Trx",
-      icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
-      onClick: "openModal('add')"
-    });
-  }
-  hamburgerMenuOptions.push({
-    label: "Export CSV",
-    icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
-    onClick: "openExportModal()"
-  });
-
   if (typeof renderHeader === 'function') {
-    renderHeader({ 
-      subtitle: "Logistics",
-      hamburgerItems: hamburgerMenuOptions 
+    renderHeader({
+      title: "Logistics",
+      moduleKey: "log",
+      showReadOnlyBadge: true,
+      countLabel: "Total Transaksi",
+      countId: "totalDataCount",
+      showSearch: true,
+      searchPlaceholder: "Cari transaksi...",
+      searchTrigger: "enter",
+      initialSearch: globalSearchQuery,
+      onSearch: (val) => handleGlobalSearch(val),
+      showHamburger: true
     });
   }
 
-  if (!canWriteLogistics()) {
-    const badge = document.getElementById('readOnlyBadge');
-    if (badge) badge.classList.remove('hidden');
+  if (typeof window.setHeaderReadOnly === 'function') {
+    window.setHeaderReadOnly(!canWriteLogistics());
   }
 
-  const customContainer = document.getElementById('custom-hamburger-content');
-  if (customContainer && customContainer.innerHTML.trim() === '') {
-    customContainer.innerHTML = hamburgerMenuOptions.map(item => `
-      <button onclick="${item.onClick}; toggleConnDropdown();" class="w-full text-left px-3 py-2 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer">
-        ${item.icon}
-        <span>${item.label}</span>
-      </button>
-    `).join('');
-  }
-
-  if (globalSearchQuery) {
-    const searchInput = document.getElementById('globalSearchInput');
-    const btnClear = document.getElementById('btnClearSearch');
-    if (searchInput) {
-      searchInput.value = globalSearchQuery;
-      searchInput.setAttribute('autocomplete', 'off');
-    }
-    if (btnClear) btnClear.classList.remove('hidden');
-  }
-
+  setupLogisticsHamburgerMenu();
   fetchTableData();
   preloadSuggestions();
 
@@ -117,19 +118,6 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 document.addEventListener('click', (e) => {
-  const btn = e.target.closest('#hamburgerBtn');
-  const dropdown = document.getElementById('customDropdownMenu');
-
-  if (btn) {
-    e.stopPropagation();
-    toggleConnDropdown(e);
-    return;
-  }
-
-  if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
-    dropdown.classList.add('hidden');
-  }
-
   if (!e.target.closest('#inputUser') && !e.target.closest('#userSuggestList')) {
     const el = document.getElementById('userSuggestList');
     if (el) el.classList.add('hidden');
@@ -155,7 +143,7 @@ function handleRealtimeUpdate(newRow) {
 
   const allowEdit = canWriteLogistics();
   const projectText = newRow.project ? escapeHtml(newRow.project) : (allowEdit ? 'Edit' : 'Detail');
-  const projectBtn = `<button onclick="openModalForNo(${newRow.no})" title="${allowEdit ? 'Edit Transaksi' : 'Lihat Detail Transaksi'} #${newRow.no}" class="inline-block max-w-full px-2.5 py-0.5 bg-[#e8f0fe] dark:bg-[#2c384e] hover:bg-[#d2e3fc] dark:hover:bg-[#3a4963] text-[#1a73e8] dark:text-[#8ab4f8] rounded-full border border-[#1a73e8]/20 dark:border-[#8ab4f8]/20 font-medium text-[11px] truncate transition cursor-pointer">${projectText}</button>`;
+  const projectBtn = `<button type="button" onclick="openModalForNo(${newRow.no})" title="${allowEdit ? 'Edit Transaksi' : 'Lihat Detail Transaksi'} #${newRow.no}" class="inline-block max-w-full px-2.5 py-0.5 bg-[#e8f0fe] dark:bg-[#2c384e] hover:bg-[#d2e3fc] dark:hover:bg-[#3a4963] text-[#1a73e8] dark:text-[#8ab4f8] rounded-full border border-[#1a73e8]/20 dark:border-[#8ab4f8]/20 font-medium text-[11px] truncate transition cursor-pointer">${projectText}</button>`;
 
   const cellValues = [
     { selector: '.cell-no', html: newRow.no },
@@ -188,7 +176,6 @@ async function preloadSuggestions() {
 
     if (usersRes.data) dbUsersList = Array.from(new Set(usersRes.data.map(u => u.nama).filter(Boolean)));
     if (itemsRes.data) {
-      // Menyimpan data objek item lengkap beserta informasi stoknya
       dbItemsList = itemsRes.data.filter(i => i && i.item);
     }
   } catch (err) {
@@ -272,22 +259,21 @@ function handleItemSuggest() {
   listEl.classList.remove('hidden');
 }
 
-function triggerGlobalSearch() {
-  const val = document.getElementById('globalSearchInput').value.trim();
-  tableFilter.globalSearchQuery = val;
+function handleGlobalSearch(val = '') {
+  globalSearchQuery = String(val || '').trim();
+  tableFilter.globalSearchQuery = globalSearchQuery;
   currentPage = 1;
-  document.getElementById('btnClearSearch').classList.toggle('hidden', val === '');
   saveStateToSession();
   fetchTableData();
 }
 
+function triggerGlobalSearch(val) {
+  const input = document.getElementById('globalSearchInput');
+  handleGlobalSearch(val !== undefined ? val : (input ? input.value : ''));
+}
+
 function clearGlobalSearch() {
-  document.getElementById('globalSearchInput').value = '';
-  document.getElementById('btnClearSearch').classList.add('hidden');
-  tableFilter.globalSearchQuery = '';
-  currentPage = 1;
-  saveStateToSession();
-  fetchTableData();
+  handleGlobalSearch('');
 }
 
 async function fetchTableData() {
@@ -302,7 +288,9 @@ async function fetchTableData() {
     if (countErr) throw countErr;
 
     totalRows = count || 0;
-    document.getElementById('totalDataCount').innerText = totalRows;
+    if (typeof window.setHeaderCount === 'function') {
+      window.setHeaderCount(totalRows);
+    }
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ditemukan transaksi yang sesuai.</td></tr>`;
@@ -362,7 +350,7 @@ function renderTable() {
     tr.className = 'hover:bg-[#f8f9fa] dark:hover:bg-[#252525] border-b border-[#f1f3f4] dark:border-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] transition-colors';
 
     const projectText = row.project ? escapeHtml(row.project) : (allowEdit ? 'Edit' : 'Detail');
-    const projectBtn = `<button onclick="openModalForNo(${row.no})" title="${allowEdit ? 'Edit Transaksi' : 'Lihat Detail Transaksi'} #${row.no}" class="inline-block max-w-full px-2.5 py-0.5 bg-[#e8f0fe] dark:bg-[#2c384e] hover:bg-[#d2e3fc] dark:hover:bg-[#3a4963] text-[#1a73e8] dark:text-[#8ab4f8] rounded-full border border-[#1a73e8]/20 dark:border-[#8ab4f8]/20 font-medium text-[11px] truncate transition cursor-pointer">${projectText}</button>`;
+    const projectBtn = `<button type="button" onclick="openModalForNo(${row.no})" title="${allowEdit ? 'Edit Transaksi' : 'Lihat Detail Transaksi'} #${row.no}" class="inline-block max-w-full px-2.5 py-0.5 bg-[#e8f0fe] dark:bg-[#2c384e] hover:bg-[#d2e3fc] dark:hover:bg-[#3a4963] text-[#1a73e8] dark:text-[#8ab4f8] rounded-full border border-[#1a73e8]/20 dark:border-[#8ab4f8]/20 font-medium text-[11px] truncate transition cursor-pointer">${projectText}</button>`;
 
     tr.innerHTML = `
       <td class="cell-no p-2 text-center font-mono text-[#5f6368] dark:text-[#9aa0a6]">${row.no}</td>
@@ -387,8 +375,8 @@ function toggleFilterMenu(columnKey, event) {
   tableFilter.toggleMenu(columnKey, event, fetchedData);
 }
 
-function applySort(direction) {
-  sortConfig = { column: tableFilter.activeFilterColumn, direction };
+function applySort(direction, column) {
+  sortConfig = { column: column || tableFilter.activeFilterColumn, direction };
   tableFilter.closePopover();
   currentPage = 1;
   saveStateToSession();

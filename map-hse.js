@@ -30,29 +30,6 @@ document.addEventListener('DOMContentLoaded', () => {
     .subscribe();
 });
 
-if (typeof escapeHtml !== 'function') {
-  function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-      .replace(/&/g, '&')
-      .replace(/</g, '<')
-      .replace(/>/g, '>')
-      .replace(/"/g, '"')
-      .replace(/'/g, '');
-  }
-}
-
-function normalizeFloorName(floorStr) {
-  if (!floorStr) return 'basement';
-  const f = String(floorStr).trim().toLowerCase();
-  if (f === 'lb' || f.includes('basement') || f === 'b') return 'basement';
-  if (f === 'ld' || f.includes('ground') || f.includes('dasar') || f === 'g') return 'dasar';
-  if (f.includes('1') || f === 'satu') return 'satu';
-  if (f.includes('2') || f === 'dua') return 'dua';
-  if (f.includes('roof') || f === 'r') return 'rooftop';
-  return f;
-}
-
 function getLatestUpdateObj(rawUpdate) {
   if (!rawUpdate) return null;
   try {
@@ -77,16 +54,6 @@ function formatUpdateDisplay(rawUpdate) {
   const dateStr = latest.date || '';
   const noteStr = latest.note ? `, ${latest.note}` : '';
   return (dateStr + noteStr).trim() || '-';
-}
-
-if (typeof closeFloatingCard !== 'function') {
-  function closeFloatingCard() {
-    const floatingCard = document.getElementById('floating-detail-card');
-    if (floatingCard) {
-      floatingCard.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
-      floatingCard.classList.remove('translate-x-0', 'opacity-100', 'pointer-events-auto');
-    }
-  }
 }
 
 function getHSEVisualConfig(kategori) {

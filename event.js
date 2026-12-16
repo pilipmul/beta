@@ -18,8 +18,8 @@ let selectedImageFile = null;
 let currentUserSession = {
   nama: "Operational User",
   division: sessionStorage.getItem('event_activeDivision') || 'cleaning',
-  userBo: 'tcbu', // BO asli dari tabel users (tcbu, pbc, pbm)
-  activeBo: sessionStorage.getItem('event_activeBo') || 'pbc' // BO tampilan aktif (pbc atau pbm)
+  userBo: 'tcbu',
+  activeBo: sessionStorage.getItem('event_activeBo') || 'pbc'
 };
 
 let globalSearchQuery = sessionStorage.getItem('event_globalSearchQuery') || '';
@@ -47,6 +47,12 @@ const tableFilter = new TableFilterManager({
   defaultFilters: { status: ['Open', 'In Progress'] },
   globalSearchQuery: globalSearchQuery,
   onFilterChange: () => {
+    currentPage = 1;
+    saveStateToSession();
+    fetchTableData();
+  },
+  onSort: (direction, column) => {
+    sortConfig = { column, direction };
     currentPage = 1;
     saveStateToSession();
     fetchTableData();
@@ -85,21 +91,18 @@ function getUserSessionName() {
   return userData.nama || userData.username || "Operational User";
 }
 
-// Ambil BO asli user dari session/DB
 function getUserBo() {
+  if (isSuperAdmin()) return 'tcbu';
   const userData = getUserData();
   const bo = (userData?.bo || currentUserSession.userBo || '').toString().trim().toLowerCase();
   if (['tcbu', 'pbc', 'pbm'].includes(bo)) return bo;
-  return 'tcbu';
+  return 'pbc';
 }
 
-// Cek apakah user memiliki hak toggle PBC <-> PBM (user tcbu atau Super Admin)
 function canSwitchBo() {
-  if (isSuperAdmin()) return true;
-  return getUserBo() === 'tcbu';
+  return isSuperAdmin() || getUserBo() === 'tcbu';
 }
 
-// Mendapatkan BO aktif saat ini ('pbc' atau 'pbm')
 function getActiveBo() {
   if (!canSwitchBo()) {
     const fixedBo = getUserBo();
@@ -109,7 +112,6 @@ function getActiveBo() {
   return ['pbc', 'pbm'].includes(saved) ? saved : 'pbc';
 }
 
-// Berpindah tampilan BO (khusus user tcbu)
 function switchBo(bo) {
   if (!canSwitchBo()) return;
   const targetBo = String(bo).toLowerCase();
@@ -124,14 +126,12 @@ function switchBo(bo) {
   fetchTableData();
 }
 
-// Cek visibilitas baris saat Realtime Update berdasarkan BO aktif
 function isRowVisibleForActiveBo(row) {
   if (!row) return false;
   const rowBo = (row.bo || '').toString().trim().toLowerCase();
   return rowBo === getActiveBo();
 }
 
-// Terapkan filter BO aktif ke query Supabase
 function applyBoFilter(query) {
   return query.eq('bo', getActiveBo());
 }
@@ -154,7 +154,6 @@ function hasFullDivisionAccess() {
   return pos.includes('officer');
 }
 
-// Helper: cek apakah baris dimiliki oleh divisi aktif ATAU ditugaskan via PIC JSONB
 function isRowVisibleForDivision(row, division) {
   if (!row || !division) return false;
   const targetDiv = division.toLowerCase();
@@ -163,7 +162,6 @@ function isRowVisibleForDivision(row, division) {
   return owner === targetDiv || pics.includes(targetDiv);
 }
 
-// Helper: filter Supabase untuk division_owner ATAU pic (jsonb array contains)
 function applyDivisionOrPicFilter(query, division) {
   const divLower = division.toLowerCase();
   return query.or(`division_owner.eq.${divLower},pic.cs.${JSON.stringify([divLower])}`);
@@ -211,12 +209,6 @@ function saveStateToSession() {
   sessionStorage.setItem('event_globalSearchQuery', tableFilter.globalSearchQuery);
   sessionStorage.setItem('event_sortConfig', JSON.stringify(sortConfig));
   tableFilter.saveToSession();
-}
-
-function toggleConnDropdown(e) {
-  if (e) e.stopPropagation();
-  const dropdown = document.getElementById('customDropdownMenu');
-  if (dropdown) dropdown.classList.toggle('hidden');
 }
 
 function switchDivision(div) {
@@ -300,14 +292,14 @@ function toggleShowAllStatuses() {
 }
 
 function renderHamburgerMenu() {
-  const customContainer = document.getElementById('custom-hamburger-content');
-  if (!customContainer) return;
+  if (typeof window.renderHamburgerItems !== 'function') return;
 
   const showingAll = isShowingAllStatuses();
   const currentDiv = currentUserSession.division;
   const currentBo = getActiveBo();
   const canWrite = canWriteEvent();
   const showBoToggle = canSwitchBo();
+  const fullDivAccess = hasFullDivisionAccess();
 
   const cleanerIconSvg = `
     <svg class="w-4 h-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" viewBox="0 0 24 24" fill="currentColor">
@@ -315,69 +307,73 @@ function renderHamburgerMenu() {
     </svg>
   `;
 
-  const addEntryBtnHtml = canWrite ? `
-    <button onclick="openModal('add'); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer">
-      <svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-      <span>Tambah Entry</span>
-    </button>
-  ` : '';
+  const actions = [];
 
-  const boToggleHtml = showBoToggle ? `
-    <div class="px-3.5 py-1.5 text-[10px] font-bold text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider bg-[#f8f9fa] dark:bg-[#1e1e1e] border-t border-[#dadce0] dark:border-[#3c4043]">Pilih BO</div>
-    <div class="px-3 py-2 grid grid-cols-2 gap-1.5 border-b border-[#dadce0] dark:border-[#3c4043]">
-      <button type="button" onclick="switchBo('pbc'); toggleConnDropdown();" class="py-1.5 px-2 rounded-lg text-xs font-bold text-center transition cursor-pointer ${currentBo === 'pbc' ? 'bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124] shadow-xs' : 'bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#e8eaed] dark:hover:bg-[#353535]'}">
-        PBC
-      </button>
-      <button type="button" onclick="switchBo('pbm'); toggleConnDropdown();" class="py-1.5 px-2 rounded-lg text-xs font-bold text-center transition cursor-pointer ${currentBo === 'pbm' ? 'bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124] shadow-xs' : 'bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#e8eaed] dark:hover:bg-[#353535]'}">
-        PBM
-      </button>
-    </div>
-  ` : '';
+  if (canWrite) {
+    actions.push({
+      label: 'Tambah Entry',
+      icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+      onClick: () => openModal('add')
+    });
+  }
 
-  customContainer.innerHTML = `
-    <!-- General Actions -->
-    ${addEntryBtnHtml}
-    
-    <button onclick="toggleShowAllStatuses(); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer">
-      <svg class="w-4 h-4 ${showingAll ? 'text-amber-500' : 'text-purple-500'}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-      <span>${showingAll ? 'Sembunyikan Resolved' : 'Tampilkan Semua Status'}</span>
-    </button>
+  actions.push({
+    label: showingAll ? 'Sembunyikan Resolved' : 'Tampilkan Semua Status',
+    icon: `<svg class="w-4 h-4 ${showingAll ? 'text-amber-500' : 'text-purple-500'} shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>`,
+    onClick: () => toggleShowAllStatuses()
+  });
 
-    <button onclick="openExportModal(); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer">
-      <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-      <span>Export CSV</span>
-    </button>
+  actions.push({
+    label: 'Export CSV',
+    icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
+    onClick: () => openExportModal()
+  });
 
-    <!-- BO Toggle (Khusus User TCBU) -->
-    ${boToggleHtml}
+  const groups = [];
 
-    <!-- Division Selector Inside Hamburger Menu -->
-    <div class="px-3.5 py-1.5 text-[10px] font-bold text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider bg-[#f8f9fa] dark:bg-[#1e1e1e] ${!showBoToggle ? 'border-t border-[#dadce0] dark:border-[#3c4043]' : ''}">Pilih Divisi</div>
-    
-    <button onclick="switchDivision('cleaning'); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center justify-between text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer ${currentDiv === 'cleaning' ? 'bg-blue-50/60 dark:bg-blue-950/40 font-bold text-[#1a73e8] dark:text-[#8ab4f8]' : ''}">
-      <div class="flex items-center gap-2.5">
-        ${cleanerIconSvg}
-        <span>Cleaner</span>
-      </div>
-      ${currentDiv === 'cleaning' ? '<span>✓</span>' : ''}
-    </button>
+  if (showBoToggle) {
+    groups.push({
+      title: 'Pilih BO',
+      layout: 'grid',
+      items: [
+        { label: 'PBC', active: currentBo === 'pbc', onClick: () => switchBo('pbc') },
+        { label: 'PBM', active: currentBo === 'pbm', onClick: () => switchBo('pbm') }
+      ]
+    });
+  }
 
-    <button onclick="switchDivision('engineering'); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center justify-between text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer ${currentDiv === 'engineering' ? 'bg-blue-50/60 dark:bg-blue-950/40 font-bold text-[#1a73e8] dark:text-[#8ab4f8]' : ''}">
-      <div class="flex items-center gap-2.5">
-        <svg class="w-4 h-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-        <span>Engineering</span>
-      </div>
-      ${currentDiv === 'engineering' ? '<span>✓</span>' : ''}
-    </button>
+  if (fullDivAccess) {
+    groups.push({
+      title: 'Pilih Divisi',
+      layout: 'list',
+      items: [
+        {
+          label: 'Cleaner',
+          icon: cleanerIconSvg,
+          active: currentDiv === 'cleaning',
+          onClick: () => switchDivision('cleaning')
+        },
+        {
+          label: 'Engineering',
+          icon: `<svg class="w-4 h-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>`,
+          active: currentDiv === 'engineering',
+          onClick: () => switchDivision('engineering')
+        },
+        {
+          label: 'Security',
+          icon: `<svg class="w-4 h-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>`,
+          active: currentDiv === 'security',
+          onClick: () => switchDivision('security')
+        }
+      ]
+    });
+  }
 
-    <button onclick="switchDivision('security'); toggleConnDropdown();" class="w-full text-left px-3.5 py-2.5 hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center justify-between text-xs text-[#202124] dark:text-[#e8eaed] transition cursor-pointer ${currentDiv === 'security' ? 'bg-blue-50/60 dark:bg-blue-950/40 font-bold text-[#1a73e8] dark:text-[#8ab4f8]' : ''}">
-      <div class="flex items-center gap-2.5">
-        <svg class="w-4 h-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-        <span>Security</span>
-      </div>
-      ${currentDiv === 'security' ? '<span>✓</span>' : ''}
-    </button>
-  `;
+  window.renderHamburgerItems({
+    activeBoLabel: showBoToggle ? currentBo.toUpperCase() : '',
+    actions,
+    groups
+  });
 }
 
 async function syncUserBoFromDatabase() {
@@ -428,12 +424,10 @@ async function syncUserBoFromDatabase() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
+document.addEventListener('DOMContentLoaded', () => {
   currentUserSession.nama = getUserSessionName();
-  await syncUserBoFromDatabase();
   currentUserSession.userBo = getUserBo();
 
-  // Set tampilan BO aktif awal
   if (canSwitchBo()) {
     const savedBo = (sessionStorage.getItem('event_activeBo') || 'pbc').toLowerCase();
     currentUserSession.activeBo = ['pbc', 'pbm'].includes(savedBo) ? savedBo : 'pbc';
@@ -441,31 +435,47 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentUserSession.activeBo = getActiveBo();
   }
 
-  if (!canWriteEvent()) {
-    const badge = document.getElementById('readOnlyBadge');
-    if (badge) badge.classList.remove('hidden');
-  }
-
   const userData = getUserData();
   if (!hasFullDivisionAccess() && userData && userData.position) {
     currentUserSession.division = getDivisionFromPosition(userData.position);
   }
 
+  // 1. Render topbar & menu hamburger LANGSUNG tanpa menunggu await
   if (typeof renderHeader === 'function') {
-    renderHeader();
+    renderHeader({
+      title: 'Event',
+      moduleKey: 'event',
+      showReadOnlyBadge: true,
+      showCount: false,
+      searchPlaceholder: 'Cari event...',
+      searchTrigger: 'enter',
+      initialSearch: globalSearchQuery,
+      showHamburger: true,
+      onSearch: (val) => {
+        tableFilter.globalSearchQuery = val;
+        currentPage = 1;
+        saveStateToSession();
+        fetchTableData();
+      }
+    });
   }
 
   renderHamburgerMenu();
-
-  if (globalSearchQuery) {
-    const searchInput = document.getElementById('globalSearchInput');
-    const btnClear = document.getElementById('btnClearSearch');
-    if (searchInput) searchInput.value = globalSearchQuery;
-    if (btnClear) btnClear.classList.remove('hidden');
-  }
-
   switchDivision(currentUserSession.division);
   setupDropzone();
+
+  // 2. Sinkronisasi BO dari database di latar belakang, lalu perbarui menu & data
+  syncUserBoFromDatabase().then(() => {
+    currentUserSession.userBo = getUserBo();
+    if (canSwitchBo()) {
+      const savedBo = (sessionStorage.getItem('event_activeBo') || 'pbc').toLowerCase();
+      currentUserSession.activeBo = ['pbc', 'pbm'].includes(savedBo) ? savedBo : 'pbc';
+    } else {
+      currentUserSession.activeBo = getActiveBo();
+    }
+    renderHamburgerMenu();
+    fetchTableData();
+  });
 
   _supabase
     .channel('public:event')
@@ -484,19 +494,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 document.addEventListener('click', (e) => {
-  const btn = e.target.closest('#hamburgerBtn');
-  const dropdown = document.getElementById('customDropdownMenu');
-
-  if (btn) {
-    e.stopPropagation();
-    toggleConnDropdown(e);
-    return;
-  }
-
-  if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
-    dropdown.classList.add('hidden');
-  }
-
   const picWrapper = document.getElementById('picDropdownWrapper');
   const picMenu = document.getElementById('picDropdownMenu');
   if (picWrapper && picMenu && !picMenu.classList.contains('hidden') && !picWrapper.contains(e.target)) {
@@ -527,24 +524,6 @@ function handleRealtimeUpdate(newRow) {
   } else {
     fetchTableData();
   }
-}
-
-function triggerGlobalSearch() {
-  const val = document.getElementById('globalSearchInput').value.trim();
-  tableFilter.globalSearchQuery = val;
-  currentPage = 1;
-  document.getElementById('btnClearSearch').classList.toggle('hidden', val === '');
-  saveStateToSession();
-  fetchTableData();
-}
-
-function clearGlobalSearch() {
-  document.getElementById('globalSearchInput').value = '';
-  document.getElementById('btnClearSearch').classList.add('hidden');
-  tableFilter.globalSearchQuery = '';
-  currentPage = 1;
-  saveStateToSession();
-  fetchTableData();
 }
 
 async function fetchTableData() {
@@ -824,7 +803,6 @@ function openModal(mode, data = null) {
       btnDelete.classList.add('hidden');
     }
 
-    // Load kategori sesuai division_owner asal task agar opsi terpilih selalu muncul
     setupDynamicFormCategory(data.division_owner || currentUserSession.division);
 
     document.getElementById('editId').value = data.id;
@@ -841,7 +819,6 @@ function openModal(mode, data = null) {
     if (data.link) showImagePreview(data.link, 'Foto Tersimpan');
   }
 
-  // Terapkan kunci form bila mode Read Only (R)
   form.querySelectorAll('input:not([type="hidden"]), select, textarea').forEach(el => {
     el.disabled = !canWrite;
   });
@@ -865,7 +842,6 @@ function closeModal() {
   document.getElementById('modal').classList.add('hidden');
 }
 
-// UPLOAD KE GOOGLE DRIVE (LOKASI STORAGE SAMA DENGAN sr.js)
 async function uploadToGoogleDrive(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1131,7 +1107,6 @@ async function saveData(e) {
     };
 
     if (idVal) {
-      // Pertahankan division_owner, logged_by, dan bo asli saat update
       const existingRow = rawDataMap.get(Number(idVal)) || rawDataMap.get(idVal);
       payload.division_owner = existingRow?.division_owner || currentUserSession.division;
       payload.logged_by = existingRow?.logged_by || currentUserSession.nama;
@@ -1140,7 +1115,6 @@ async function saveData(e) {
       const { error } = await _supabase.from('event').update(payload).eq('id', idVal);
       if (error) throw error;
     } else {
-      // Entry baru otomatis masuk sesuai BO dari tampilan yang sedang aktif
       payload.bo = getActiveBo();
       payload.logged_by = currentUserSession.nama;
       payload.division_owner = currentUserSession.division;

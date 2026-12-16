@@ -1,6 +1,6 @@
 /**
  * Logika Utama Modul Inventory (Mode Casual & Switching Tampilan)
- * Terintegrasi murni dengan TableFilterManager (table-filter.js)
+ * Terintegrasi murni dengan TableFilterManager (table-filter.js) & header-template.js
  */
 
 const SUPABASE_URL = 'https://sfblelnbczlvykqemhtm.supabase.co';
@@ -32,69 +32,58 @@ function saveStateToSession() {
   if (casualFilterManager) casualFilterManager.saveToSession();
 }
 
-function toggleHamburgerMenu(e) {
-  if (e) e.stopPropagation();
-  const dropdown = document.getElementById('customDropdownMenu');
-  if (dropdown) dropdown.classList.toggle('hidden');
-}
-
 function switchViewMode(mode) {
   currentViewMode = mode;
-  const badge = document.getElementById('viewModeBadge');
 
-  if (badge) {
+  if (typeof setHeaderBadge === 'function') {
     if (mode === 'analisa') {
-      badge.innerText = 'Analisa View';
-      badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20';
+      setHeaderBadge('Analisa View', 'indigo');
     } else {
-      badge.innerText = 'Casual View';
-      badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20';
+      setHeaderBadge('Casual View', 'blue');
     }
   }
 
-  renderHamburgerMenuContent();
+  renderHamburgerMenu();
   renderCurrentView();
 }
 
-function renderHamburgerMenuContent() {
-  const container = document.getElementById('custom-hamburger-content');
-  if (!container) return;
+function renderHamburgerMenu() {
+  if (typeof renderHamburgerItems !== 'function') return;
 
-  let html = '';
+  const actions = [];
 
   if (currentViewMode === 'casual') {
-    html += `
-      <button onclick="switchViewMode('analisa'); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-indigo-600 dark:text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
-        <span>Analisys View</span>
-      </button>
-    `;
+    actions.push({
+      label: 'Analisys View',
+      icon: `<svg class="w-4 h-4 text-indigo-600 dark:text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>`,
+      onClick: () => switchViewMode('analisa')
+    });
   } else {
-    html += `
-      <button onclick="switchViewMode('casual'); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>
-        <span>Casual View</span>
-      </button>
-    `;
+    actions.push({
+      label: 'Casual View',
+      icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>`,
+      onClick: () => switchViewMode('casual')
+    });
   }
 
   if (canWriteInventory() && currentViewMode === 'casual') {
-    html += `
-      <button onclick="openModal('add'); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-        <span>Add Item</span>
-      </button>
-    `;
+    actions.push({
+      label: 'Add Item',
+      icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+      onClick: () => openModal('add')
+    });
   }
 
-  html += `
-    <button onclick="exportCSV(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-      <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-      <span>Export CSV</span>
-    </button>
-  `;
+  actions.push({
+    label: 'Export CSV',
+    icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
+    onClick: () => exportCSV()
+  });
 
-  container.innerHTML = html;
+  renderHamburgerItems({
+    activeBoLabel: '',
+    actions
+  });
 }
 
 function renderCurrentView() {
@@ -106,6 +95,7 @@ function renderCurrentView() {
     initCasualFilterManager();
     fetchTableData();
   } else if (currentViewMode === 'analisa') {
+    if (casualFilterManager) casualFilterManager.closePopover();
     if (typeof getAnalisaViewHtml === 'function') {
       container.innerHTML = getAnalisaViewHtml();
       if (typeof runSpecificAnalysis === 'function') {
@@ -135,13 +125,10 @@ function initCasualFilterManager() {
       }
     });
   } else {
-    // Re-bind elemen DOM popover saat kembali dari Analisa View ke Casual View
-    casualFilterManager.popoverEl = document.getElementById('filterPopover');
-    casualFilterManager.containerEl = document.getElementById('filterItemsList');
-    casualFilterManager.searchInputEl = document.getElementById('filterSearchInput');
-    casualFilterManager.selectAllCbEl = document.getElementById('selectAllCheckbox');
+    if (typeof casualFilterManager.ensurePopover === 'function') {
+      casualFilterManager.ensurePopover();
+    }
     casualFilterManager.globalSearchQuery = globalSearchQuery;
-    casualFilterManager._bindEvents();
     casualFilterManager.bindGlobalHelpers();
   }
 }
@@ -182,39 +169,6 @@ function getCasualViewHtml() {
             </tr>
           </tbody>
         </table>
-      </div>
-
-      <!-- Filter Popover -->
-      <div id="filterPopover" class="fixed hidden z-[10005] w-56 sm:w-60 bg-white dark:bg-[#252525] border border-[#dadce0] dark:border-[#3c4043] rounded-2xl shadow-xl p-3 text-xs lowercase">
-        <div class="grid grid-cols-2 gap-2 mb-3 border-b border-[#f1f3f4] dark:border-[#3c4043] pb-3 normal-case">
-          <button onclick="applySort('asc')" class="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#f1f3f4] dark:bg-[#2d2d2d] hover:bg-[#e8f0fe] dark:hover:bg-[#2c384e] text-[#202124] dark:text-[#e8eaed] rounded-xl transition font-medium text-xs cursor-pointer">
-            <span>↑</span> A-Z
-          </button>
-          <button onclick="applySort('desc')" class="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#f1f3f4] dark:bg-[#2d2d2d] hover:bg-[#e8f0fe] dark:hover:bg-[#2c384e] text-[#202124] dark:text-[#e8eaed] rounded-xl transition font-medium text-xs cursor-pointer">
-            <span>↓</span> Z-A
-          </button>
-        </div>
-
-        <div class="space-y-2 normal-case">
-          <input type="text" id="filterSearchInput" placeholder="Cari item..." 
-                 class="w-full bg-[#f1f3f4] dark:bg-[#2d2d2d] border border-[#dadce0] dark:border-[#3c4043] rounded-xl px-2.5 py-1.5 text-[#202124] dark:text-[#e8eaed] focus:outline-none text-xs" />
-          
-          <div class="flex justify-between items-center text-[11px] text-[#5f6368] dark:text-[#9aa0a6] px-1">
-            <label class="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" id="selectAllCheckbox" />
-              Pilih Semua
-            </label>
-            <button onclick="clearFilterColumn()" class="text-[#1a73e8] dark:text-[#8ab4f8] font-medium cursor-pointer">Reset</button>
-          </div>
-
-          <div id="filterItemsList" class="max-h-36 overflow-y-auto space-y-1 pr-1 border border-[#f1f3f4] dark:border-[#3c4043] rounded-xl p-1.5 bg-[#f8f9fa] dark:bg-[#1e1e1e] custom-scroll">
-          </div>
-
-          <div class="flex gap-2 pt-2 border-t border-[#f1f3f4] dark:border-[#3c4043]">
-            <button onclick="closeFilterPopover()" class="w-1/2 py-1.5 bg-[#f1f3f4] dark:bg-[#2d2d2d] text-[#5f6368] dark:text-[#bdc1c6] rounded-xl font-medium cursor-pointer">Batal</button>
-            <button onclick="applyFilter()" class="w-1/2 py-1.5 bg-[#1a73e8] dark:bg-[#8ab4f8] text-white dark:text-[#202124] rounded-xl font-medium shadow-sm cursor-pointer">Terapkan</button>
-          </div>
-        </div>
       </div>
 
       <!-- PAGINATION BAR -->
@@ -260,7 +214,7 @@ function getCasualViewHtml() {
 }
 
 function escapeHtml(str) {
-  if (!str) return '';
+  if (str === null || str === undefined) return '';
   return String(str)
     .replace(/&/g, '&')
     .replace(/</g, '<')
@@ -271,23 +225,37 @@ function escapeHtml(str) {
 
 document.addEventListener('DOMContentLoaded', () => {
   if (typeof renderHeader === 'function') {
-    renderHeader({ subtitle: "Inventory" });
+    renderHeader({
+      title: 'Inventory',
+      moduleKey: 'item',
+      badgeText: 'Casual View',
+      badgeTone: 'blue',
+      showReadOnlyBadge: true,
+      countLabel: 'Total Item',
+      searchPlaceholder: 'Cari item, code, project...',
+      searchTrigger: 'enter',
+      initialSearch: globalSearchQuery,
+      showHamburger: true,
+      onSearch: (val) => {
+        globalSearchQuery = val;
+        window.globalSearchQuery = val;
+        if (casualFilterManager) casualFilterManager.globalSearchQuery = val;
+        currentPage = 1;
+        saveStateToSession();
+
+        if (currentViewMode === 'casual') {
+          fetchTableData();
+        } else if (currentViewMode === 'analisa') {
+          if (typeof applyAndRenderAnalisaTable === 'function') {
+            applyAndRenderAnalisaTable();
+          }
+        }
+      }
+    });
   }
 
-  if (!canWriteInventory()) {
-    const badge = document.getElementById('readOnlyBadge');
-    if (badge) badge.classList.remove('hidden');
-  }
-
-  renderHamburgerMenuContent();
+  renderHamburgerMenu();
   renderCurrentView();
-
-  if (globalSearchQuery) {
-    const searchInput = document.getElementById('globalSearchInput');
-    const btnClear = document.getElementById('btnClearSearch');
-    if (searchInput) searchInput.value = globalSearchQuery;
-    if (btnClear) btnClear.classList.remove('hidden');
-  }
 
   _supabase
     .channel('public:item')
@@ -297,57 +265,6 @@ document.addEventListener('DOMContentLoaded', () => {
     })
     .subscribe();
 });
-
-document.addEventListener('click', (e) => {
-  const btn = e.target.closest('#hamburgerBtn');
-  const dropdown = document.getElementById('customDropdownMenu');
-
-  if (btn) {
-    e.stopPropagation();
-    toggleHamburgerMenu(e);
-    return;
-  }
-
-  if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
-    dropdown.classList.add('hidden');
-  }
-});
-
-function triggerGlobalSearch() {
-  const val = document.getElementById('globalSearchInput').value.trim();
-  globalSearchQuery = val;
-  window.globalSearchQuery = val;
-  if (casualFilterManager) casualFilterManager.globalSearchQuery = val;
-  currentPage = 1;
-  document.getElementById('btnClearSearch').classList.toggle('hidden', val === '');
-  saveStateToSession();
-
-  if (currentViewMode === 'casual') {
-    fetchTableData();
-  } else if (currentViewMode === 'analisa') {
-    if (typeof applyAndRenderAnalisaTable === 'function') {
-      applyAndRenderAnalisaTable();
-    }
-  }
-}
-
-function clearGlobalSearch() {
-  document.getElementById('globalSearchInput').value = '';
-  document.getElementById('btnClearSearch').classList.add('hidden');
-  globalSearchQuery = '';
-  window.globalSearchQuery = '';
-  if (casualFilterManager) casualFilterManager.globalSearchQuery = '';
-  currentPage = 1;
-  saveStateToSession();
-
-  if (currentViewMode === 'casual') {
-    fetchTableData();
-  } else if (currentViewMode === 'analisa') {
-    if (typeof applyAndRenderAnalisaTable === 'function') {
-      applyAndRenderAnalisaTable();
-    }
-  }
-}
 
 async function fetchTableData() {
   const tbody = document.getElementById('tableBody');
@@ -362,7 +279,7 @@ async function fetchTableData() {
     if (countErr) throw countErr;
 
     totalRows = count || 0;
-    document.getElementById('totalDataCount').innerText = totalRows;
+    if (typeof setHeaderCount === 'function') setHeaderCount(totalRows);
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data inventory tidak ditemukan.</td></tr>`;
@@ -401,7 +318,7 @@ async function fetchTableData() {
     renderTable();
 
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-red-500 font-medium">Gagal memuat data dari Supabase.<br><span class="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">Error: ${err.message}</span></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-red-500 font-medium">Gagal memuat data dari Supabase.<br><span class="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">Error: ${escapeHtml(err.message)}</span></td></tr>`;
   }
 }
 
@@ -552,7 +469,6 @@ function openModal(mode, data = null) {
     document.getElementById('inputProject').value = data.project || '';
   }
 
-  // Kunci form jika user hanya memiliki izin Read Only (R)
   form.querySelectorAll('input:not([type="hidden"]), textarea, select').forEach(el => {
     el.disabled = !allowWrite;
   });

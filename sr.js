@@ -25,7 +25,7 @@ function canWriteSr() {
     return window.srAccessLevel === 'W';
   }
   if (typeof window.canWriteModule === 'function') {
-    return window.canWriteModule('sr') || window.canWriteModule('log');
+    return window.canWriteModule('perbaikan') || window.canWriteModule('sr') || window.canWriteModule('log');
   }
   return false;
 }
@@ -45,6 +45,12 @@ function initTableFilter() {
       currentPage = 1;
       saveStateToSession();
       fetchTableData();
+    },
+    onSort: (direction, column) => {
+      sortConfig = { column, direction };
+      currentPage = 1;
+      saveStateToSession();
+      fetchTableData();
     }
   });
 }
@@ -55,42 +61,27 @@ function saveStateToSession() {
   if (tableFilter) tableFilter.saveToSession();
 }
 
-function toggleHamburgerMenu(e) {
-  if (e) e.stopPropagation();
-  const dropdown = document.getElementById('customDropdownMenu');
-  const container = document.getElementById('custom-hamburger-content');
-  if (!dropdown) return;
+function setupSrHamburgerMenu() {
+  if (typeof window.renderHamburgerItems !== 'function') return;
 
-  if (container && (!container.innerHTML || container.innerHTML.trim() === '')) {
-    renderHamburgerMenuContent();
-  }
-  dropdown.classList.toggle('hidden');
-}
+  const actions = [
+    {
+      label: 'Add Report',
+      hidden: !canWriteSr(),
+      icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+      onClick: () => openFormModal()
+    },
+    {
+      label: 'Export PDF',
+      icon: `<svg class="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>`,
+      onClick: () => exportToPDF()
+    }
+  ];
 
-function renderHamburgerMenuContent() {
-  const container = document.getElementById('custom-hamburger-content');
-  if (!container) return;
-
-  const items = [];
-  if (canWriteSr()) {
-    items.push(`
-      <button onclick="openFormModal(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-        <span>Add Report</span>
-      </button>
-    `);
-  }
-
-  const borderClass = items.length > 0 ? 'border-t border-[#f1f3f4] dark:border-[#3c4043]' : '';
-
-  items.push(`
-    <button onclick="exportToPDF(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer ${borderClass}">
-      <svg class="w-4 h-4 text-red-600 dark:text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-      <span>Export PDF</span>
-    </button>
-  `);
-
-  container.innerHTML = items.join('');
+  window.renderHamburgerItems({
+    activeBoLabel: '',
+    actions
+  });
 }
 
 function escapeHtml(str) {
@@ -113,37 +104,29 @@ function formatDate(dateStr) {
 document.addEventListener("DOMContentLoaded", () => {
   initTableFilter();
 
-  if (!canWriteSr()) {
-    const badge = document.getElementById('readOnlyBadge');
-    if (badge) badge.classList.remove('hidden');
-  }
-
-  const hamburgerMenuOptions = [];
-  if (canWriteSr()) {
-    hamburgerMenuOptions.push({
-      label: "Add Report",
-      icon: `<svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
-      onClick: "openFormModal()"
-    });
-  }
-
   if (typeof renderHeader === 'function') {
     renderHeader({
-      subtitle: "Dokumentasi Perbaikan",
-      hamburgerItems: hamburgerMenuOptions
+      title: "Dokumentasi Perbaikan",
+      moduleKey: "perbaikan",
+      showReadOnlyBadge: true,
+      countLabel: "Total Laporan",
+      countId: "totalDataCount",
+      showSearch: true,
+      searchPlaceholder: "Cari perbaikan...",
+      searchTrigger: "enter",
+      initialSearch: globalSearchQuery,
+      onSearch: (val) => handleGlobalSearch(val),
+      showHamburger: true
     });
   }
 
-  renderHamburgerMenuContent();
+  if (typeof window.setHeaderReadOnly === 'function') {
+    window.setHeaderReadOnly(!canWriteSr());
+  }
+
+  setupSrHamburgerMenu();
   setupDropzone('dropzoneBefore', 'before');
   setupDropzone('dropzoneAfter', 'after');
-
-  if (globalSearchQuery) {
-    const searchInput = document.getElementById('globalSearchInput');
-    const btnClear = document.getElementById('btnClearSearch');
-    if (searchInput) searchInput.value = globalSearchQuery;
-    if (btnClear) btnClear.classList.remove('hidden');
-  }
 
   fetchTableData();
 
@@ -154,34 +137,21 @@ document.addEventListener("DOMContentLoaded", () => {
     .subscribe();
 });
 
-document.addEventListener('click', (e) => {
-  const dropdown = document.getElementById('customDropdownMenu');
-  const btn = document.getElementById('hamburgerBtn');
-  if (dropdown && !dropdown.classList.contains('hidden')) {
-    if (!dropdown.contains(e.target) && !btn?.contains(e.target)) {
-      dropdown.classList.add('hidden');
-    }
-  }
-});
-
-function triggerGlobalSearch() {
-  const val = document.getElementById('globalSearchInput').value.trim();
-  globalSearchQuery = val;
+function handleGlobalSearch(val = '') {
+  globalSearchQuery = String(val || '').trim();
   if (tableFilter) tableFilter.globalSearchQuery = globalSearchQuery;
   currentPage = 1;
-  document.getElementById('btnClearSearch').classList.toggle('hidden', val === '');
   saveStateToSession();
   fetchTableData();
 }
 
+function triggerGlobalSearch(val) {
+  const input = document.getElementById('globalSearchInput');
+  handleGlobalSearch(val !== undefined ? val : (input ? input.value : ''));
+}
+
 function clearGlobalSearch() {
-  document.getElementById('globalSearchInput').value = '';
-  document.getElementById('btnClearSearch').classList.add('hidden');
-  globalSearchQuery = '';
-  if (tableFilter) tableFilter.globalSearchQuery = '';
-  currentPage = 1;
-  saveStateToSession();
-  fetchTableData();
+  handleGlobalSearch('');
 }
 
 async function fetchTableData() {
@@ -196,7 +166,9 @@ async function fetchTableData() {
     if (countErr) throw countErr;
 
     totalRows = count || 0;
-    document.getElementById('totalDataCount').innerText = totalRows;
+    if (typeof window.setHeaderCount === 'function') {
+      window.setHeaderCount(totalRows);
+    }
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data perbaikan tidak ditemukan.</td></tr>`;
@@ -257,7 +229,7 @@ function renderTable() {
     tr.className = "hover:bg-[#f8f9fa] dark:hover:bg-[#252525] border-b border-[#f1f3f4] dark:border-[#2d2d2d] text-[#202124] dark:text-[#e8eaed] transition-colors";
 
     const noCellHtml = allowEdit
-      ? `<button onclick="editLogbook('${recordId}')" class="px-2 py-0.5 rounded font-bold text-[#1a73e8] dark:text-[#8ab4f8] hover:underline transition cursor-pointer" title="Edit Data">${startIndex + index + 1}</button>`
+      ? `<button type="button" onclick="editLogbook('${recordId}')" class="px-2 py-0.5 rounded font-bold text-[#1a73e8] dark:text-[#8ab4f8] hover:underline transition cursor-pointer" title="Edit Data">${startIndex + index + 1}</button>`
       : `<span class="px-2 py-0.5 rounded font-bold text-[#5f6368] dark:text-[#9aa0a6]">${startIndex + index + 1}</span>`;
 
     tr.innerHTML = `
@@ -283,9 +255,9 @@ function toggleFilterMenu(columnKey, event) {
   }
 }
 
-function applySort(direction) {
+function applySort(direction, column) {
   if (tableFilter) {
-    sortConfig = { column: tableFilter.activeFilterColumn, direction };
+    sortConfig = { column: column || tableFilter.activeFilterColumn, direction };
     tableFilter.closePopover();
     currentPage = 1;
     saveStateToSession();
@@ -611,7 +583,7 @@ const renderDocumentationCell = (beforeUrl, afterUrl, objectName) => {
   const cleanBefore = hasBefore ? beforeUrl : "";
   const cleanAfter = hasAfter ? afterUrl : "";
   return `
-    <button onclick="openPhotoModal('${cleanBefore}', '${cleanAfter}', '${escapedName}')" class="inline-flex items-center gap-1.5 bg-[#e8f0fe] dark:bg-[#2c384e] hover:bg-[#d2e3fc] dark:hover:bg-[#3a4963] text-[#1a73e8] dark:text-[#8ab4f8] px-2.5 py-1 rounded-full font-medium text-xs border border-[#1a73e8]/20 dark:border-[#8ab4f8]/20 transition cursor-pointer">
+    <button type="button" onclick="openPhotoModal('${cleanBefore}', '${cleanAfter}', '${escapedName}')" class="inline-flex items-center gap-1.5 bg-[#e8f0fe] dark:bg-[#2c384e] hover:bg-[#d2e3fc] dark:hover:bg-[#3a4963] text-[#1a73e8] dark:text-[#8ab4f8] px-2.5 py-1 rounded-full font-medium text-xs border border-[#1a73e8]/20 dark:border-[#8ab4f8]/20 transition cursor-pointer">
       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
       Foto
     </button>

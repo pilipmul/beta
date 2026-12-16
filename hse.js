@@ -70,7 +70,6 @@ async function loadUserBoFromSupabase() {
       userAllowedBo = String(data.bo).trim().toUpperCase();
       window.userBo = userAllowedBo;
 
-      // Sinkronkan kembali ke session storage agar konsisten
       if (parsedSession) {
         if (parsedSession.data) parsedSession.data.bo = userAllowedBo;
         else parsedSession.bo = userAllowedBo;
@@ -90,7 +89,6 @@ async function loadUserBoFromSupabase() {
   }
 }
 
-// Terapkan pembatasan BO ke query Supabase
 function applyUserBoFilter(query) {
   if (userAllowedBo === 'PBM') {
     return query.ilike('bo', 'PBM');
@@ -101,11 +99,9 @@ function applyUserBoFilter(query) {
   if (userAllowedBo === 'TCBU') {
     return query.in('bo', ['PBM', 'PBC', 'pbm', 'pbc']);
   }
-  // Jika BO user belum terdaftar/tidak valid, blokir hasil query
   return query.eq('bo', '__NO_ACCESS__');
 }
 
-// Kunci atau buka pilihan BO di form modal sesuai hak akses
 function applyBoModalRestriction() {
   const inputBo = document.getElementById('inputBo');
   if (!inputBo) return;
@@ -118,7 +114,6 @@ function applyBoModalRestriction() {
   }
 }
 
-// JSONB Parsing utilities for "update" column
 function getLatestUpdateObj(rawUpdate) {
   if (!rawUpdate) return null;
 
@@ -152,34 +147,29 @@ function formatUpdateDisplay(rawUpdate) {
   return (dateStr + noteStr).trim() || '-';
 }
 
-function toggleHamburgerMenu(e) {
-  if (e) e.stopPropagation();
-  const dropdown = document.getElementById('customDropdownMenu');
-  if (dropdown) dropdown.classList.toggle('hidden');
-}
+function renderHamburgerMenu() {
+  if (typeof renderHamburgerItems !== 'function') return;
 
-function renderHamburgerMenuContent() {
-  const container = document.getElementById('custom-hamburger-content');
-  if (!container) return;
+  const actions = [];
 
-  let html = '';
   if (canWriteHSE()) {
-    html += `
-      <button onclick="openModal('add'); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-        <svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-        <span>Tambah Data HSE</span>
-      </button>
-    `;
+    actions.push({
+      label: 'Tambah Data HSE',
+      icon: `<svg class="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+      onClick: () => openModal('add')
+    });
   }
 
-  html += `
-    <button onclick="exportCSV(); toggleHamburgerMenu();" class="w-full text-left px-3 py-2 text-[#202124] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#2d2d2d] flex items-center gap-2.5 transition cursor-pointer">
-      <svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-      <span>Export CSV</span>
-    </button>
-  `;
+  actions.push({
+    label: 'Export CSV',
+    icon: `<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>`,
+    onClick: () => exportCSV()
+  });
 
-  container.innerHTML = html;
+  renderHamburgerItems({
+    activeBoLabel: '',
+    actions
+  });
 }
 
 function escapeHtml(str) {
@@ -193,16 +183,8 @@ function escapeHtml(str) {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-  if (typeof renderHeader === 'function') {
-    renderHeader();
-  }
-
-  renderHamburgerMenuContent();
-
-  // Ambil BO pengguna terlebih dahulu sebelum inisialisasi filter & fetch data
   await loadUserBoFromSupabase();
 
-  // Inisialisasi TableFilterManager terpusat
   tableFilter = new TableFilterManager({
     tableName: 'hse',
     supabaseClient: _supabase,
@@ -219,6 +201,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     onAfterApply: () => updateFilterUI()
   });
 
+  if (typeof renderHeader === 'function') {
+    renderHeader({
+      title: 'Health, Safety, and Environment',
+      moduleKey: 'hse',
+      showReadOnlyBadge: true,
+      countLabel: 'Total Data',
+      searchPlaceholder: 'Cari lokasi, spek, kondisi...',
+      searchTrigger: 'enter',
+      showHamburger: true,
+      onSearch: (val) => {
+        if (tableFilter) tableFilter.globalSearchQuery = val;
+        currentPage = 1;
+        fetchTableData();
+      }
+    });
+  }
+
+  renderHamburgerMenu();
   fetchTableData();
 
   _supabase
@@ -229,43 +229,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     .subscribe();
 });
 
-document.addEventListener('click', (e) => {
-  const btn = e.target.closest('#hamburgerBtn');
-  const dropdown = document.getElementById('customDropdownMenu');
-
-  if (btn) {
-    e.stopPropagation();
-    toggleHamburgerMenu(e);
-    return;
-  }
-
-  if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.contains(e.target)) {
-    dropdown.classList.add('hidden');
-  }
-});
-
 window.addEventListener('scroll', (e) => {
   const popover = document.getElementById('filterPopover');
   if (popover && !popover.contains(e.target) && tableFilter) {
     tableFilter.closePopover();
   }
 }, true);
-
-function triggerGlobalSearch() {
-  const val = document.getElementById('globalSearchInput').value.trim();
-  tableFilter.globalSearchQuery = val;
-  currentPage = 1;
-  document.getElementById('btnClearSearch').classList.toggle('hidden', val === '');
-  fetchTableData();
-}
-
-function clearGlobalSearch() {
-  document.getElementById('globalSearchInput').value = '';
-  document.getElementById('btnClearSearch').classList.add('hidden');
-  tableFilter.globalSearchQuery = '';
-  currentPage = 1;
-  fetchTableData();
-}
 
 function updateFilterUI() {
   if (!tableFilter) return;
@@ -309,7 +278,7 @@ async function fetchTableData() {
     if (countErr) throw countErr;
 
     totalRows = count || 0;
-    document.getElementById('totalDataCount').innerText = totalRows;
+    if (typeof setHeaderCount === 'function') setHeaderCount(totalRows);
 
     if (totalRows === 0) {
       tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data HSE tidak ditemukan.</td></tr>`;
@@ -340,7 +309,6 @@ async function fetchTableData() {
     const { data, error } = await dataQuery;
     if (error) throw error;
 
-    // Lapis pengaman tambahan di sisi FE agar hanya BO sesuai hak akses yang tampil
     fetchedData = (data || []).filter(row => {
       const rowBo = String(row.bo || '').trim().toUpperCase();
       if (userAllowedBo === 'PBM') return rowBo === 'PBM';
@@ -530,12 +498,10 @@ function openModal(mode, data = null) {
     document.getElementById('inputUpdateNote').value = latestUpdate?.note || '';
   }
 
-  // Kunci form jika user hanya memiliki izin Read Only (R)
   form.querySelectorAll('input:not([type="hidden"]), textarea, select').forEach(el => {
     el.disabled = !allowWrite;
   });
 
-  // Kunci field BO khusus jika user hanya punya 1 BO (PBM atau PBC)
   if (allowWrite && (userAllowedBo === 'PBM' || userAllowedBo === 'PBC')) {
     document.getElementById('inputBo').disabled = true;
   }
@@ -567,7 +533,6 @@ async function saveData(e) {
   const updateDate = document.getElementById('inputUpdateDate').value.trim();
   const updateNote = document.getElementById('inputUpdateNote').value.trim();
 
-  // Pastikan nilai BO sesuai hak akses pengguna
   const boVal = (userAllowedBo === 'PBM' || userAllowedBo === 'PBC')
     ? userAllowedBo
     : (document.getElementById('inputBo').value.trim().toUpperCase() || null);

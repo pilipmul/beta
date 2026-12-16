@@ -24,35 +24,6 @@ document.addEventListener('DOMContentLoaded', () => {
     .subscribe();
 });
 
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
-    .replace(/&/g, '\u0026')
-    .replace(/</g, '\u003c')
-    .replace(/>/g, '\u003e')
-    .replace(/"/g, '\u0022')
-    .replace(/'/g, '\u0027');
-}
-
-function normalizeFloorName(floorStr) {
-  if (!floorStr) return 'basement';
-  const f = String(floorStr).trim().toLowerCase();
-  if (f === 'lb' || f.includes('basement') || f === 'b') return 'basement';
-  if (f === 'ld' || f.includes('ground') || f.includes('dasar') || f === 'g') return 'dasar';
-  if (f.includes('1') || f === 'satu') return 'satu';
-  if (f.includes('2') || f === 'dua') return 'dua';
-  if (f.includes('roof') || f === 'r') return 'rooftop';
-  return f;
-}
-
-function closeFloatingCard() {
-  const floatingCard = document.getElementById('floating-detail-card');
-  if (floatingCard) {
-    floatingCard.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
-    floatingCard.classList.remove('translate-x-0', 'opacity-100', 'pointer-events-auto');
-  }
-}
-
 // Helper metode LIFO: mengambil elemen indeks 0 (data terbaru yang terakhir masuk)
 function getLatestValue(field) {
   if (!field) return '';
