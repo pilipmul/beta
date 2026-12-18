@@ -1,10 +1,9 @@
-// KONFIGURASI SUPABASE
 const SUPABASE_URL = 'https://sfblelnbczlvykqemhtm.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_9k7sUNqlqhRqjkUtSNpFPQ_VAspSZT0';
 const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const PAGE_SIZE = 200;
-let currentPage = 1;
+let currentPage = parseInt(sessionStorage.getItem('hse_currentPage'), 10) || 1;
 let totalRows = 0;
 let rawDataMap = new Map();
 let fetchedData = [];
@@ -14,7 +13,17 @@ let userAllowedBo = (window.userBo || '').toString().trim().toUpperCase();
 
 // Instance TableFilterManager
 let tableFilter = null;
-let currentSort = { column: 'no', ascending: true };
+let globalSearchQuery = sessionStorage.getItem('hse_globalSearchQuery') || '';
+let currentSort = JSON.parse(sessionStorage.getItem('hse_sortConfig')) || { column: 'no', ascending: true };
+
+function saveStateToSession() {
+  sessionStorage.setItem('hse_currentPage', String(currentPage));
+  sessionStorage.setItem('hse_globalSearchQuery', tableFilter?.globalSearchQuery || '');
+  sessionStorage.setItem('hse_sortConfig', JSON.stringify(currentSort));
+  if (tableFilter && typeof tableFilter.saveToSession === 'function') {
+    tableFilter.saveToSession();
+  }
+}
 
 function canWriteHSE() {
   if (typeof window.canWriteModule === 'function') {
@@ -188,6 +197,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   tableFilter = new TableFilterManager({
     tableName: 'hse',
     supabaseClient: _supabase,
+    storageKey: 'hse_table_filters',
+    globalSearchQuery: globalSearchQuery,
     columns: ['no', 'bo', 'kategori', 'lokasi', 'kondisi', 'spek', 'update', 'dokumentasi'],
     searchColumns: ['bo', 'lokasi', 'kondisi', 'kategori', 'spek', 'dokumentasi'],
     numericColumns: ['no'],
@@ -196,6 +207,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     baseQueryModifier: (q) => applyUserBoFilter(q),
     onFilterChange: () => {
       currentPage = 1;
+      saveStateToSession();
+      fetchTableData();
+    },
+    onSort: (dir, col) => {
+      currentSort = { column: col, ascending: dir === 'asc' };
+      currentPage = 1;
+      saveStateToSession();
       fetchTableData();
     },
     onAfterApply: () => updateFilterUI()
@@ -209,10 +227,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       countLabel: 'Total Data',
       searchPlaceholder: 'Cari lokasi, spek, kondisi...',
       searchTrigger: 'enter',
+      initialSearch: globalSearchQuery,
       showHamburger: true,
       onSearch: (val) => {
         if (tableFilter) tableFilter.globalSearchQuery = val;
         currentPage = 1;
+        saveStateToSession();
         fetchTableData();
       }
     });
@@ -237,18 +257,9 @@ window.addEventListener('scroll', (e) => {
 }, true);
 
 function updateFilterUI() {
-  if (!tableFilter) return;
-  document.querySelectorAll('.filter-icon-btn').forEach(btn => {
-    const colKey = btn.getAttribute('data-col');
-    const th = btn.closest('th');
-    if (!th) return;
-
-    if (colKey && tableFilter.filterSelections[colKey] && tableFilter.filterSelections[colKey].size > 0) {
-      th.classList.add('filter-active');
-    } else {
-      th.classList.remove('filter-active');
-    }
-  });
+  if (tableFilter && typeof tableFilter.updateButtonStyles === 'function') {
+    tableFilter.updateButtonStyles();
+  }
 }
 
 function execSort(dir) {
@@ -258,6 +269,8 @@ function execSort(dir) {
     ascending: dir === 'asc'
   };
   tableFilter.closePopover();
+  currentPage = 1;
+  saveStateToSession();
   fetchTableData();
 }
 
@@ -410,6 +423,7 @@ function updatePaginationUI() {
 function goToHome() {
   if (currentPage !== 1) {
     currentPage = 1;
+    saveStateToSession();
     fetchTableData();
   }
 }
@@ -418,6 +432,7 @@ function goToEnd() {
   const totalPages = Math.ceil(totalRows / PAGE_SIZE) || 1;
   if (currentPage !== totalPages) {
     currentPage = totalPages;
+    saveStateToSession();
     fetchTableData();
   }
 }
@@ -428,6 +443,7 @@ function changePage(delta) {
 
   if (newPage >= 1 && newPage <= totalPages) {
     currentPage = newPage;
+    saveStateToSession();
     fetchTableData();
   }
 }
@@ -441,6 +457,7 @@ function jumpToPage() {
   if (val > totalPages) val = totalPages;
 
   currentPage = val;
+  saveStateToSession();
   fetchTableData();
 }
 

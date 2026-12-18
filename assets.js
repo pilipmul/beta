@@ -5,7 +5,7 @@ const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const GDRIVE_UPLOAD_URL = 'https://script.google.com/macros/s/AKfycbwN3hPHIDqB3eQEduU0-nIbbPZmfh-rN23e2ekn1GJxK-_CyY2OsdFQ_CPnImy9o0cG/exec';
 
 const PAGE_SIZE = 200;
-let currentPage = 1;
+let currentPage = parseInt(sessionStorage.getItem('assets_currentPage'), 10) || 1;
 let totalRows = 0;
 let rawDataMap = new Map();
 let fetchedData = [];
@@ -16,8 +16,18 @@ let userBo = null;
 let userAssetsAccess = '';
 
 let tableFilter = null;
-let currentSort = { column: 'no', ascending: true };
+let globalSearchQuery = sessionStorage.getItem('assets_globalSearchQuery') || '';
+let currentSort = JSON.parse(sessionStorage.getItem('assets_sortConfig')) || { column: 'no', ascending: true };
 let selectedPhotoFile = null;
+
+function saveStateToSession() {
+  sessionStorage.setItem('assets_currentPage', String(currentPage));
+  sessionStorage.setItem('assets_globalSearchQuery', tableFilter?.globalSearchQuery || '');
+  sessionStorage.setItem('assets_sortConfig', JSON.stringify(currentSort));
+  if (tableFilter && typeof tableFilter.saveToSession === 'function') {
+    tableFilter.saveToSession();
+  }
+}
 
 function isSuperAdmin() {
   if (typeof window.isSuperAdminUser === 'function') return window.isSuperAdminUser();
@@ -149,12 +159,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   tableFilter = new TableFilterManager({
     tableName: 'assets',
     supabaseClient: _supabase,
+    storageKey: 'assets_table_filters',
+    globalSearchQuery: globalSearchQuery,
     columns: ['no', 'aset', 'site', 'lokasi', 'pic', 'kondisi', 'id', 'note'],
     searchColumns: ['aset', 'site', 'lokasi', 'pic', 'kondisi', 'id', 'note'],
     numericColumns: ['no'],
     dateColumns: [],
     onFilterChange: () => {
       currentPage = 1;
+      saveStateToSession();
+      fetchTableData();
+    },
+    onSort: (dir, col) => {
+      currentSort = { column: col, ascending: dir === 'asc' };
+      currentPage = 1;
+      saveStateToSession();
       fetchTableData();
     },
     onAfterApply: () => updateFilterUI()
@@ -168,10 +187,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       countLabel: 'Total Asset',
       searchPlaceholder: 'Cari aset...',
       searchTrigger: 'enter',
+      initialSearch: globalSearchQuery,
       showHamburger: true,
       onSearch: (val) => {
         if (tableFilter) tableFilter.globalSearchQuery = val;
         currentPage = 1;
+        saveStateToSession();
         fetchTableData();
       }
     });
@@ -430,6 +451,8 @@ function execSort(dir) {
     ascending: dir === 'asc'
   };
   tableFilter.closePopover();
+  currentPage = 1;
+  saveStateToSession();
   fetchTableData();
 }
 
@@ -551,19 +574,40 @@ function updatePaginationUI() {
   document.getElementById('btnEnd').disabled = isLastPage;
 }
 
-function goToHome() { if (currentPage !== 1) { currentPage = 1; fetchTableData(); } }
-function goToEnd() { const tp = Math.ceil(totalRows / PAGE_SIZE) || 1; if (currentPage !== tp) { currentPage = tp; fetchTableData(); } }
+function goToHome() {
+  if (currentPage !== 1) {
+    currentPage = 1;
+    saveStateToSession();
+    fetchTableData();
+  }
+}
+
+function goToEnd() {
+  const tp = Math.ceil(totalRows / PAGE_SIZE) || 1;
+  if (currentPage !== tp) {
+    currentPage = tp;
+    saveStateToSession();
+    fetchTableData();
+  }
+}
+
 function changePage(delta) {
   const tp = Math.ceil(totalRows / PAGE_SIZE) || 1;
   const next = currentPage + delta;
-  if (next >= 1 && next <= tp) { currentPage = next; fetchTableData(); }
+  if (next >= 1 && next <= tp) {
+    currentPage = next;
+    saveStateToSession();
+    fetchTableData();
+  }
 }
+
 function jumpToPage() {
   const tp = Math.ceil(totalRows / PAGE_SIZE) || 1;
   let val = parseInt(document.getElementById('jumpPageInput').value, 10);
   if (isNaN(val) || val < 1) val = 1;
   if (val > tp) val = tp;
   currentPage = val;
+  saveStateToSession();
   fetchTableData();
 }
 

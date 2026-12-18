@@ -1,7 +1,8 @@
 /**
  * TableFilterManager
  * Reusable class for cascading column filters with auto-injected popover UI,
- * Sort A-Z / Z-A controls, Excel-style date tree filtering,
+ * auto-injected CSS & filter icons, Sort A-Z / Z-A controls,
+ * Excel-style date tree filtering (and month-only tree),
  * automatic sessionStorage persistence, PostgREST query escaping,
  * and adaptive light/dark theme support.
  */
@@ -19,6 +20,11 @@ class TableFilterManager {
     'July', 'August', 'September', 'October', 'November', 'December'
   ];
 
+  static #SHORT_MONTHS_MAP = {
+    jan: 0, feb: 1, mar: 2, apr: 3, may: 4, mei: 4, jun: 5,
+    jul: 6, aug: 7, agu: 7, sep: 8, oct: 9, okt: 9, nov: 10, dec: 11, des: 11
+  };
+
   #abortController = new AbortController();
   #debounceTimer = null;
 
@@ -31,6 +37,7 @@ class TableFilterManager {
     this.supabaseClient = options.supabaseClient;
     this.allColumns = options.columns ?? [];
     this.dateColumns = new Set(options.dateColumns ?? ['date', 'created_at', 'updated_at']);
+    this.monthColumns = new Set(options.monthColumns ?? []);
     this.numericColumns = new Set(options.numericColumns ?? ['no', 'in', 'out', 'balance']);
     this.jsonbColumns = new Set(options.jsonbColumns ?? ['validasi', 'update']);
     this.localOnlyColumns = new Set(options.localOnlyColumns ?? []);
@@ -59,6 +66,7 @@ class TableFilterManager {
     this.draftFilterSelections = new Set();
     this.dbFilterOptions = {};
 
+    this.#ensureStyles();
     this.#ensurePopoverElement();
 
     this.popoverEl = document.getElementById(this.popoverId);
@@ -74,10 +82,53 @@ class TableFilterManager {
     this.loadFromSession();
     this.#setupAccessibility();
     this.#bindEvents();
+    this.updateButtonStyles();
 
     if (options.autoBindGlobals !== false) {
       this.bindGlobalHelpers();
     }
+  }
+
+  #ensureStyles() {
+    if (document.getElementById('table-filter-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'table-filter-styles';
+    style.textContent = `
+      th[data-tf-col] { position: relative; padding-right: 32px !important; }
+      .filter-icon-btn {
+        position: absolute; right: 8px; top: 50%;
+        transform: translateY(-50%);
+        width: 20px; height: 20px;
+        display: flex; align-items: center; justify-content: center;
+        border-radius: 4px; cursor: pointer; transition: all 0.15s;
+        color: #9aa0a6;
+      }
+      .filter-icon-btn:hover { background-color: rgba(60, 64, 67, 0.4); color: #8ab4f8; }
+      .filter-active .filter-icon-btn { color: #1a73e8 !important; }
+      .dark .filter-active .filter-icon-btn { color: #8ab4f8 !important; }
+    `;
+    document.head.appendChild(style);
+  }
+
+  #parseDateValue(val) {
+    if (!val || val === '-') return null;
+    const str = String(val).trim();
+
+    // Format: "Dec-26", "Nov-26", "Des 2026", "Jan/26"
+    const mmmYy = str.match(/^([A-Za-z]{3,})[\s\-/](\d{2}|\d{4})$/);
+    if (mmmYy) {
+      const mKey = mmmYy[1].slice(0, 3).toLowerCase();
+      const monthIdx = TableFilterManager.#SHORT_MONTHS_MAP[mKey];
+      if (monthIdx !== undefined) {
+        const yNum = parseInt(mmmYy[2], 10);
+        const year = mmmYy[2].length === 2 ? 2000 + yNum : yNum;
+        return new Date(year, monthIdx, 1);
+      }
+    }
+
+    // Format: "2026-12" atau "2026-12-01"
+    const d = new Date(str);
+    return Number.isNaN(d.getTime()) ? null : d;
   }
 
   #ensurePopoverElement() {
@@ -162,7 +213,8 @@ class TableFilterManager {
     }
 
     for (const col of this.allColumns) {
-      const btn = document.getElementById(`${this.buttonPrefix}${col}`);
+      const btn = document.getElementById(`${this.buttonPrefix}${col}`)
+        ?? document.querySelector(`.filter-icon-btn[data-col="${col}"]`);
       if (btn) {
         btn.setAttribute('aria-haspopup', 'dialog');
         btn.setAttribute('aria-expanded', 'false');
@@ -233,7 +285,8 @@ class TableFilterManager {
         if (
           !this.popoverEl.classList.contains('hidden') &&
           !this.popoverEl.contains(e.target) &&
-          !e.target.closest(`button[id^="${this.buttonPrefix}"]`)
+          !e.target.closest(`button[id^="${this.buttonPrefix}"]`) &&
+          !e.target.closest('.filter-icon-btn')
         ) {
           this.closePopover();
         }
@@ -255,6 +308,21 @@ class TableFilterManager {
         }
       },
       { signal }
+    );
+
+    window.addEventListener(
+      'scroll',
+      (e) => {
+        if (
+          TableFilterManager.#activeInstance === this &&
+          this.popoverEl &&
+          !this.popoverEl.classList.contains('hidden') &&
+          !this.popoverEl.contains(e.target)
+        ) {
+          this.closePopover();
+        }
+      },
+      { signal, capture: true }
     );
   }
 
@@ -352,6 +420,24 @@ class TableFilterManager {
   }
 
   updateButtonStyles() {
+    // Dukungan tombol ikon terpusat (.filter-icon-btn[data-col])
+    document.querySelectorAll('.filter-icon-btn').forEach((btn) => {
+      const colKey = btn.getAttribute('data-col');
+      const th = btn.closest('th');
+      if (!th) return;
+
+      const isActive = Boolean(colKey && this.filterSelections[colKey]?.size > 0);
+      btn.setAttribute('aria-pressed', String(isActive));
+      th.classList.toggle('filter-active', isActive);
+
+      if (isActive) {
+        btn.innerHTML = `<svg class="w-2.5 h-2.5" aria-hidden="true" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="currentColor" stroke="none"/></svg>`;
+      } else {
+        btn.innerHTML = `<svg class="w-2.5 h-2.5" aria-hidden="true" viewBox="0 0 10 6"><polygon points="1,1 9,1 5,5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
+      }
+    });
+
+    // Dukungan tombol lama (id="btn-filter-<col>")
     for (const col of this.allColumns) {
       const btn = document.getElementById(`${this.buttonPrefix}${col}`);
       if (!btn) continue;
@@ -643,29 +729,30 @@ class TableFilterManager {
     if (!searchVal) return uniqueValues;
 
     const isDateCol = this.dateColumns.has(this.activeFilterColumn);
+    const isMonthCol = this.monthColumns.has(this.activeFilterColumn);
 
     return uniqueValues.filter((val) => {
       if (val === '-') {
         return searchVal === '-' || 'blank'.includes(searchVal) || '(blank)'.includes(searchVal);
       }
-      if (!isDateCol) {
+      if (!isDateCol && !isMonthCol) {
         return val.toLowerCase().includes(searchVal);
       }
 
-      const d = new Date(val);
-      if (Number.isNaN(d.getTime())) return val.toLowerCase().includes(searchVal);
+      const d = this.#parseDateValue(val);
+      if (!d) return val.toLowerCase().includes(searchVal);
 
       const yearStr = String(d.getFullYear());
       const monthIdx = d.getMonth();
       const dayVal = String(d.getDate());
 
-      return (
+      const matchBase =
         yearStr.includes(searchVal) ||
         TableFilterManager.#ID_MONTHS[monthIdx].toLowerCase().includes(searchVal) ||
         TableFilterManager.#EN_MONTHS[monthIdx].toLowerCase().includes(searchVal) ||
-        val.toLowerCase().includes(searchVal) ||
-        dayVal.includes(searchVal)
-      );
+        val.toLowerCase().includes(searchVal);
+
+      return isMonthCol ? matchBase : (matchBase || dayVal.includes(searchVal));
     });
   }
 
@@ -676,7 +763,10 @@ class TableFilterManager {
 
     if (this.dateColumns.has(this.activeFilterColumn)) {
       const uniqueValues = this.dbFilterOptions[this.activeFilterColumn] ?? [];
-      this.#buildDateTreeFragment(fragment, uniqueValues);
+      this.#buildDateTreeFragment(fragment, uniqueValues, false);
+    } else if (this.monthColumns.has(this.activeFilterColumn)) {
+      const uniqueValues = this.dbFilterOptions[this.activeFilterColumn] ?? [];
+      this.#buildDateTreeFragment(fragment, uniqueValues, true);
     } else {
       const filteredValues = this.#getFilteredValues();
       this.#buildFlatCheckboxesFragment(fragment, filteredValues);
@@ -720,7 +810,7 @@ class TableFilterManager {
     }
   }
 
-  #buildDateTreeFragment(fragment, uniqueValues) {
+  #buildDateTreeFragment(fragment, uniqueValues, monthOnly = false) {
     const searchVal = this.searchInputEl?.value.trim().toLowerCase() ?? '';
     const tree = {};
     const blanks = [];
@@ -731,8 +821,8 @@ class TableFilterManager {
         continue;
       }
 
-      const d = new Date(dateStr);
-      if (Number.isNaN(d.getTime())) {
+      const d = this.#parseDateValue(dateStr);
+      if (!d) {
         blanks.push(dateStr);
         continue;
       }
@@ -760,6 +850,9 @@ class TableFilterManager {
         const dates = [...tree[year][monthIdx]].sort().reverse();
         const matchingDates = dates.filter((isoDate) => {
           const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : isoDate;
+          if (monthOnly) {
+            return !searchVal || yearMatch || monthMatch || isoDate.toLowerCase().includes(searchVal);
+          }
           return !searchVal || yearMatch || monthMatch || isoDate.toLowerCase().includes(searchVal) || dayVal.includes(searchVal);
         });
 
@@ -819,12 +912,6 @@ class TableFilterManager {
         const monthHeader = document.createElement('div');
         monthHeader.className = 'flex items-center gap-1.5 p-0.5 rounded hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] text-[11px] font-medium cursor-pointer';
 
-        const monthToggle = document.createElement('button');
-        monthToggle.type = 'button';
-        monthToggle.setAttribute('aria-expanded', 'false');
-        monthToggle.className = 'text-[9px] text-[#5f6368] transition-transform inline-block w-3 text-center';
-        monthToggle.textContent = '▶';
-
         const monthCb = document.createElement('input');
         monthCb.type = 'checkbox';
         monthCb.className = 'filter-cb month-cb';
@@ -832,43 +919,63 @@ class TableFilterManager {
         const monthLabel = document.createElement('span');
         monthLabel.textContent = TableFilterManager.#ID_MONTHS[monthIdx];
 
-        monthHeader.append(monthToggle, monthCb, monthLabel);
-        monthDiv.appendChild(monthHeader);
-
-        const datesContainer = document.createElement('div');
-        datesContainer.className = 'ml-3 pl-2.5 space-y-0.5 border-l border-dashed border-[#dadce0] dark:border-[#3c4043] relative hidden';
-
-        const toggleMonthExpand = (e) => {
-          e.stopPropagation();
-          const isHidden = datesContainer.classList.toggle('hidden');
-          monthToggle.textContent = isHidden ? '▶' : '▼';
-          monthToggle.setAttribute('aria-expanded', String(!isHidden));
-        };
-        monthToggle.addEventListener('click', toggleMonthExpand);
-        monthLabel.addEventListener('click', toggleMonthExpand);
-
-        for (const isoDate of dates) {
-          const dateLabel = document.createElement('label');
-          dateLabel.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-0.5 rounded cursor-pointer truncate relative';
-
-          const dateCb = document.createElement('input');
-          dateCb.type = 'checkbox';
-          dateCb.value = isoDate;
-          dateCb.checked = this.draftFilterSelections.has(isoDate);
-          dateCb.className = 'filter-cb date-leaf-cb';
-
-          dateCb.addEventListener('change', () => {
-            if (dateCb.checked) this.draftFilterSelections.add(isoDate);
-            else this.draftFilterSelections.delete(isoDate);
-            this.#syncDateTreeStates();
+        if (monthOnly) {
+          const spacer = document.createElement('span');
+          spacer.className = 'inline-block w-3';
+          monthHeader.append(spacer, monthCb, monthLabel);
+          monthLabel.addEventListener('click', (e) => {
+            e.stopPropagation();
+            monthCb.checked = !monthCb.checked;
+            monthCb.dispatchEvent(new Event('change'));
           });
+          monthDiv.appendChild(monthHeader);
+        } else {
+          const monthToggle = document.createElement('button');
+          monthToggle.type = 'button';
+          monthToggle.setAttribute('aria-expanded', 'false');
+          monthToggle.className = 'text-[9px] text-[#5f6368] transition-transform inline-block w-3 text-center';
+          monthToggle.textContent = '▶';
 
-          const span = document.createElement('span');
-          const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : isoDate;
-          span.textContent = dayVal;
+          monthHeader.append(monthToggle, monthCb, monthLabel);
+          monthDiv.appendChild(monthHeader);
 
-          dateLabel.append(dateCb, span);
-          datesContainer.appendChild(dateLabel);
+          const datesContainer = document.createElement('div');
+          datesContainer.className = 'ml-3 pl-2.5 space-y-0.5 border-l border-dashed border-[#dadce0] dark:border-[#3c4043] relative hidden';
+
+          const toggleMonthExpand = (e) => {
+            e.stopPropagation();
+            const isHidden = datesContainer.classList.toggle('hidden');
+            monthToggle.textContent = isHidden ? '▶' : '▼';
+            monthToggle.setAttribute('aria-expanded', String(!isHidden));
+          };
+          monthToggle.addEventListener('click', toggleMonthExpand);
+          monthLabel.addEventListener('click', toggleMonthExpand);
+
+          for (const isoDate of dates) {
+            const dateLabel = document.createElement('label');
+            dateLabel.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-0.5 rounded cursor-pointer truncate relative';
+
+            const dateCb = document.createElement('input');
+            dateCb.type = 'checkbox';
+            dateCb.value = isoDate;
+            dateCb.checked = this.draftFilterSelections.has(isoDate);
+            dateCb.className = 'filter-cb date-leaf-cb';
+
+            dateCb.addEventListener('change', () => {
+              if (dateCb.checked) this.draftFilterSelections.add(isoDate);
+              else this.draftFilterSelections.delete(isoDate);
+              this.#syncDateTreeStates();
+            });
+
+            const span = document.createElement('span');
+            const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : isoDate;
+            span.textContent = dayVal;
+
+            dateLabel.append(dateCb, span);
+            datesContainer.appendChild(dateLabel);
+          }
+
+          monthDiv.appendChild(datesContainer);
         }
 
         monthCb.addEventListener('change', () => {
@@ -880,7 +987,6 @@ class TableFilterManager {
         });
 
         monthDiv.dataset.dates = JSON.stringify(dates);
-        monthDiv.appendChild(datesContainer);
         monthsContainer.appendChild(monthDiv);
       }
 

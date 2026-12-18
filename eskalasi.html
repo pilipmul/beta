@@ -116,46 +116,6 @@
             box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
         }
 
-        th { position: relative; padding-right: 32px !important; }
-        th.no-filter { padding-right: 24px !important; }
-        
-        .filter-icon-btn {
-            position: absolute; right: 8px; top: 50%;
-            transform: translateY(-50%);
-            width: 20px; height: 20px;
-            display: flex; align-items: center; justify-content: center;
-            border-radius: 4px; cursor: pointer; transition: all 0.15s;
-            color: #9aa0a6;
-        }
-        .filter-icon-btn:hover { background-color: rgba(60, 64, 67, 0.4); color: #8ab4f8; }
-        .filter-icon { width: 12px; height: 12px; fill: currentColor; }
-        
-        .filter-active .filter-icon-btn { color: #1a73e8 !important; }
-        .dark .filter-active .filter-icon-btn { color: #8ab4f8 !important; }
-        .filter-active .filter-icon { display: none; }
-        .filter-active .filter-icon-btn::after {
-            content: ""; width: 14px; height: 14px; background-color: #1a73e8;
-            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z'/%3E%3C/svg%3E") no-repeat center;
-            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z'/%3E%3C/svg%3E") no-repeat center;
-        }
-        .dark .filter-active .filter-icon-btn::after {
-            background-color: #8ab4f8;
-        }
-        
-        .filter-menu {
-            position: fixed; 
-            z-index: 9999; 
-            width: 240px; 
-            padding: 12px; 
-            border-radius: 16px; 
-            text-transform: none; 
-            font-weight: normal; 
-            font-size: 12px;
-            box-sizing: border-box;
-        }
-
-        .checkbox-list::-webkit-scrollbar { display: none; width: 0; height: 0; }
-
         #itemRows input {
             background-color: #f1f3f4;
             color: #202124;
@@ -195,26 +155,26 @@
                             <table class="w-full text-left border-collapse text-xs table-fixed min-w-[700px] hidden" id="eskalasiTable">
                                 <thead class="bg-[#f8f9fa] dark:bg-[#252525] text-[#5f6368] dark:text-[#bdc1c6] uppercase font-semibold tracking-wider border-b border-[#dadce0] dark:border-[#3c4043]">
                                     <tr>
-                                        <th scope="col" class="p-2.5 w-[8%] text-center no-filter">NO</th>
-                                        <th scope="col" class="p-2.5 w-[22%]">
+                                        <th scope="col" class="p-2.5 w-[8%] text-center">NO</th>
+                                        <th scope="col" class="p-2.5 w-[22%]" data-tf-col="kode">
                                             KODE ESKALASI 
                                             <div class="filter-icon-btn" data-col="kode" onclick="tableFilter.toggleMenu('kode', event, rawDataFallback)">
                                                 <svg class="filter-icon" viewBox="0 0 20 20"><path d="M5 8l5 5 5-5H5z"/></svg>
                                             </div>
                                         </th>
-                                        <th scope="col" class="p-2.5 w-[40%]">
+                                        <th scope="col" class="p-2.5 w-[40%]" data-tf-col="subject">
                                             SUBJECT 
                                             <div class="filter-icon-btn" data-col="subject" onclick="tableFilter.toggleMenu('subject', event, rawDataFallback)">
                                                 <svg class="filter-icon" viewBox="0 0 20 20"><path d="M5 8l5 5 5-5H5z"/></svg>
                                             </div>
                                         </th>
-                                        <th scope="col" class="p-2.5 w-[15%]">
+                                        <th scope="col" class="p-2.5 w-[15%]" data-tf-col="bulan">
                                             BULAN 
                                             <div class="filter-icon-btn" data-col="bulan" onclick="tableFilter.toggleMenu('bulan', event, rawDataFallback)">
                                                 <svg class="filter-icon" viewBox="0 0 20 20"><path d="M5 8l5 5 5-5H5z"/></svg>
                                             </div>
                                         </th>
-                                        <th scope="col" class="p-2.5 w-[15%]">
+                                        <th scope="col" class="p-2.5 w-[15%]" data-tf-col="nilai">
                                             NILAI 
                                             <div class="filter-icon-btn" data-col="nilai" onclick="tableFilter.toggleMenu('nilai', event, rawDataFallback)">
                                                 <svg class="filter-icon" viewBox="0 0 20 20"><path d="M5 8l5 5 5-5H5z"/></svg>
@@ -334,7 +294,7 @@
     <!-- MODULE ESKALASI SCRIPT -->
     <script src="eskin.js"></script>
 
-    <!-- LOGIKA INTEGRASI TABLEFILTERMANAGER & SUPABASE -->
+    <!-- LOGIKA DATA SUPABASE -->
     <script>
         let tableFilter;
         let rawDataFallback = [];
@@ -367,31 +327,6 @@
                     container.className = "text-rose-600 dark:text-rose-400 font-medium";
                 }
             }
-        }
-
-        function updateFilterUI() {
-            if (!tableFilter) return;
-            document.querySelectorAll('.filter-icon-btn').forEach(btn => {
-                const colKey = btn.getAttribute('data-col');
-                const th = btn.closest('th');
-                if (!th) return;
-
-                if (colKey && tableFilter.filterSelections[colKey] && tableFilter.filterSelections[colKey].size > 0) {
-                    th.classList.add('filter-active');
-                } else {
-                    th.classList.remove('filter-active');
-                }
-            });
-        }
-
-        function execSort(dir) {
-            if (!tableFilter || !tableFilter.activeFilterColumn) return;
-            currentSort = {
-                column: tableFilter.activeFilterColumn,
-                ascending: dir === 'asc'
-            };
-            tableFilter.closePopover();
-            loadData();
         }
 
         async function loadData() {
@@ -428,7 +363,6 @@
                 document.getElementById("loading").style.display = "none";
                 document.getElementById("eskalasiTable").classList.remove("hidden");
                 renderTable(formattedData);
-                updateFilterUI();
             } catch (e) {
                 console.error(e);
                 updateConnectionStatus(false);
@@ -467,10 +401,16 @@
             tableFilter = new TableFilterManager({
                 tableName: 'eskalasi',
                 supabaseClient: supabaseClient,
+                storageKey: 'eskalasi_table_filters',
                 columns: ['kode', 'subject', 'bulan', 'nilai'],
                 numericColumns: ['no', 'nilai'],
                 dateColumns: [],
-                onFilterChange: () => loadData()
+                monthColumns: ['bulan'],
+                onFilterChange: () => loadData(),
+                onSort: (dir, col) => {
+                    currentSort = { column: col, ascending: dir === 'asc' };
+                    loadData();
+                }
             });
 
             if (typeof renderHeader === 'function') {
@@ -504,13 +444,6 @@
 
             loadData();
         });
-
-        window.addEventListener('scroll', (e) => {
-            const popover = document.getElementById('filterPopover');
-            if (popover && !popover.contains(e.target) && tableFilter) {
-                tableFilter.closePopover();
-            }
-        }, true);
     </script>
 </body>
 </html>
