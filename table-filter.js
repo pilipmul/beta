@@ -36,7 +36,11 @@ class TableFilterManager {
     this.tableName = options.tableName;
     this.supabaseClient = options.supabaseClient;
     this.allColumns = options.columns ?? [];
-    this.dateColumns = new Set(options.dateColumns ?? ['date', 'created_at', 'updated_at']);
+    this.dateColumns = new Set([
+      ...(options.dateColumns ?? ['date', 'created_at', 'updated_at']),
+      'lastIn',
+      'lastOut'
+    ]);
     this.monthColumns = new Set(options.monthColumns ?? []);
     this.numericColumns = new Set(options.numericColumns ?? ['no', 'in', 'out', 'balance']);
     this.jsonbColumns = new Set(options.jsonbColumns ?? ['validasi', 'update']);
@@ -110,9 +114,22 @@ class TableFilterManager {
     document.head.appendChild(style);
   }
 
+  #extractIsoDate(val) {
+    if (!val || val === '-') return null;
+    const match = String(val).match(/\d{4}-\d{2}-\d{2}/);
+    return match ? match[0] : null;
+  }
+
   #parseDateValue(val) {
     if (!val || val === '-') return null;
     const str = String(val).trim();
+
+    // Ekstrak tanggal YYYY-MM-DD jika berada di dalam teks seperti "12 (2026-12-21)"
+    const isoMatch = this.#extractIsoDate(str);
+    if (isoMatch) {
+      const [y, m, d] = isoMatch.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }
 
     // Format: "Dec-26", "Nov-26", "Des 2026", "Jan/26"
     const mmmYy = str.match(/^([A-Za-z]{3,})[\s\-/](\d{2}|\d{4})$/);
@@ -126,7 +143,7 @@ class TableFilterManager {
       }
     }
 
-    // Format: "2026-12" atau "2026-12-01"
+    // Format: "2026-12" atau format tanggal standar lainnya
     const d = new Date(str);
     return Number.isNaN(d.getTime()) ? null : d;
   }
@@ -847,13 +864,19 @@ class TableFilterManager {
         const enName = TableFilterManager.#EN_MONTHS[monthIdx].toLowerCase();
         const monthMatch = !searchVal || idName.includes(searchVal) || enName.includes(searchVal);
 
-        const dates = [...tree[year][monthIdx]].sort().reverse();
-        const matchingDates = dates.filter((isoDate) => {
-          const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : isoDate;
+        const dates = [...tree[year][monthIdx]].sort((a, b) => {
+          const isoA = this.#extractIsoDate(a) ?? a;
+          const isoB = this.#extractIsoDate(b) ?? b;
+          return isoB.localeCompare(isoA);
+        });
+
+        const matchingDates = dates.filter((rawVal) => {
+          const isoDate = this.#extractIsoDate(rawVal) ?? rawVal;
+          const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : rawVal;
           if (monthOnly) {
-            return !searchVal || yearMatch || monthMatch || isoDate.toLowerCase().includes(searchVal);
+            return !searchVal || yearMatch || monthMatch || rawVal.toLowerCase().includes(searchVal);
           }
-          return !searchVal || yearMatch || monthMatch || isoDate.toLowerCase().includes(searchVal) || dayVal.includes(searchVal);
+          return !searchVal || yearMatch || monthMatch || rawVal.toLowerCase().includes(searchVal) || dayVal.includes(searchVal);
         });
 
         if (yearMatch || monthMatch || matchingDates.length > 0) {
@@ -951,24 +974,25 @@ class TableFilterManager {
           monthToggle.addEventListener('click', toggleMonthExpand);
           monthLabel.addEventListener('click', toggleMonthExpand);
 
-          for (const isoDate of dates) {
+          for (const rawVal of dates) {
             const dateLabel = document.createElement('label');
             dateLabel.className = 'flex items-center gap-2 text-[11px] text-[#202124] dark:text-[#e8eaed] hover:bg-[#e8eaed] dark:hover:bg-[#2d2d2d] p-0.5 rounded cursor-pointer truncate relative';
 
             const dateCb = document.createElement('input');
             dateCb.type = 'checkbox';
-            dateCb.value = isoDate;
-            dateCb.checked = this.draftFilterSelections.has(isoDate);
+            dateCb.value = rawVal;
+            dateCb.checked = this.draftFilterSelections.has(rawVal);
             dateCb.className = 'filter-cb date-leaf-cb';
 
             dateCb.addEventListener('change', () => {
-              if (dateCb.checked) this.draftFilterSelections.add(isoDate);
-              else this.draftFilterSelections.delete(isoDate);
+              if (dateCb.checked) this.draftFilterSelections.add(rawVal);
+              else this.draftFilterSelections.delete(rawVal);
               this.#syncDateTreeStates();
             });
 
             const span = document.createElement('span');
-            const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : isoDate;
+            const isoDate = this.#extractIsoDate(rawVal) ?? rawVal;
+            const dayVal = isoDate.includes('-') ? String(parseInt(isoDate.split('-')[2], 10)) : rawVal;
             span.textContent = dayVal;
 
             dateLabel.append(dateCb, span);
