@@ -2,6 +2,47 @@ const SUPABASE_URL = 'https://sfblelnbczlvykqemhtm.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_9k7sUNqlqhRqjkUtSNpFPQ_VAspSZT0';
 const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+// ==================== DETEKSI BO & MULTI-TABLE ====================
+function getCurrentUserMeta() {
+  try {
+    const raw = localStorage.getItem('user') || sessionStorage.getItem('user');
+    if (!raw) return { bo: 'pbc', isSuperAdmin: false };
+    const parsed = JSON.parse(raw);
+    const userData = parsed.data || parsed;
+    const username = String(userData?.nama || userData?.username || '').trim().toLowerCase();
+    const rawBo = String(userData?.bo || '').trim().toLowerCase();
+    const isSuperAdmin = username === 'dede hidayat' || rawBo === 'tcbu' || rawBo === 'all';
+    return { bo: rawBo || 'pbc', isSuperAdmin };
+  } catch {
+    return { bo: 'pbc', isSuperAdmin: false };
+  }
+}
+
+const USER_META = getCurrentUserMeta();
+const CAN_SWITCH_BO = USER_META.isSuperAdmin;
+
+let currentBo = (() => {
+  if (CAN_SWITCH_BO) {
+    const saved = (sessionStorage.getItem('logistics_activeBo') || 'pbc').toLowerCase();
+    return saved === 'pbm' ? 'pbm' : 'pbc';
+  }
+  return USER_META.bo === 'pbm' ? 'pbm' : 'pbc';
+})();
+
+function getActiveInventoryTable() {
+  return currentBo === 'pbm' ? 'inventory_pbm' : 'inventory';
+}
+
+function getActiveItemTable() {
+  return currentBo === 'pbm' ? 'item_pbm' : 'item';
+}
+
+function getStoragePrefix() {
+  return `logistics_${currentBo}_`;
+}
+
+// ===================================================================
+
 const PAGE_SIZE = 200;
 let currentPage = 1;
 let totalRows = 0;
@@ -10,34 +51,41 @@ let fetchedData = [];
 
 let dbUsersList = [];
 let dbItemsList = [];
-let dbExportItemsList = []; 
+let dbExportItemsList = [];
 let selectedExportItems = [];
 
-let globalSearchQuery = sessionStorage.getItem('logistics_globalSearchQuery') || '';
-let sortConfig = JSON.parse(sessionStorage.getItem('logistics_sortConfig')) || { column: null, direction: null };
+let tableFilter = null;
+let realtimeChannel = null;
 
-// Initialize Standalone TableFilterManager
-const tableFilter = new TableFilterManager({
-  tableName: 'inventory',
-  supabaseClient: _supabase,
-  columns: ['no', 'user', 'item', 'in', 'out', 'date', 'note', 'trx_code', 'balance', 'project'],
-  searchColumns: ['user', 'item', 'note', 'trx_code', 'project'],
-  numericColumns: ['no', 'in', 'out', 'balance'],
-  dateColumns: ['date'],
-  storageKey: 'logistics_filterSelections',
-  globalSearchQuery: globalSearchQuery,
-  onFilterChange: () => {
-    currentPage = 1;
-    saveStateToSession();
-    fetchTableData();
-  },
-  onSort: (direction, column) => {
-    sortConfig = { column, direction };
-    currentPage = 1;
-    saveStateToSession();
-    fetchTableData();
-  }
-});
+let globalSearchQuery = sessionStorage.getItem(`${getStoragePrefix()}globalSearchQuery`) || '';
+let sortConfig = JSON.parse(sessionStorage.getItem(`${getStoragePrefix()}sortConfig`)) || { column: null, direction: null };
+
+function initTableFilter() {
+  const activeTable = getActiveInventoryTable();
+  const storageKey = `${getStoragePrefix()}filterSelections`;
+
+  tableFilter = new TableFilterManager({
+    tableName: activeTable,
+    supabaseClient: _supabase,
+    columns: ['no', 'user', 'item', 'in', 'out', 'date', 'note', 'trx_code', 'balance', 'project'],
+    searchColumns: ['user', 'item', 'note', 'trx_code', 'project'],
+    numericColumns: ['no', 'in', 'out', 'balance'],
+    dateColumns: ['date'],
+    storageKey: storageKey,
+    globalSearchQuery: globalSearchQuery,
+    onFilterChange: () => {
+      currentPage = 1;
+      saveStateToSession();
+      fetchTableData();
+    },
+    onSort: (direction, column) => {
+      sortConfig = { column, direction };
+      currentPage = 1;
+      saveStateToSession();
+      fetchTableData();
+    }
+  });
+}
 
 function canWriteLogistics() {
   if (window.logisticsAccessLevel === 'W' || window.logisticsAccessLevel === 'R') {
@@ -50,9 +98,34 @@ function canWriteLogistics() {
 }
 
 function saveStateToSession() {
-  sessionStorage.setItem('logistics_globalSearchQuery', tableFilter.globalSearchQuery);
-  sessionStorage.setItem('logistics_sortConfig', JSON.stringify(sortConfig));
-  tableFilter.saveToSession();
+  const prefix = getStoragePrefix();
+  sessionStorage.setItem(`${prefix}globalSearchQuery`, tableFilter ? tableFilter.globalSearchQuery : globalSearchQuery);
+  sessionStorage.setItem(`${prefix}sortConfig`, JSON.stringify(sortConfig));
+  sessionStorage.setItem('logistics_activeBo', currentBo);
+  if (tableFilter) tableFilter.saveToSession();
+}
+
+function switchBo(targetBo) {
+  if (!CAN_SWITCH_BO) return;
+  const nextBo = targetBo === 'pbm' ? 'pbm' : 'pbc';
+  if (nextBo === currentBo) return;
+
+  currentBo = nextBo;
+  sessionStorage.setItem('logistics_activeBo', currentBo);
+
+  const prefix = getStoragePrefix();
+  globalSearchQuery = sessionStorage.getItem(`${prefix}globalSearchQuery`) || '';
+  sortConfig = JSON.parse(sessionStorage.getItem(`${prefix}sortConfig`)) || { column: null, direction: null };
+
+  const searchInput = document.getElementById('globalSearchInput');
+  if (searchInput) searchInput.value = globalSearchQuery;
+
+  currentPage = 1;
+  initTableFilter();
+  subscribeRealtime();
+  setupLogisticsHamburgerMenu();
+  preloadSuggestions();
+  fetchTableData();
 }
 
 function setupLogisticsHamburgerMenu() {
@@ -76,6 +149,88 @@ function setupLogisticsHamburgerMenu() {
     activeBoLabel: '',
     actions
   });
+
+  if (CAN_SWITCH_BO) {
+    injectBoToggleInHamburger();
+  }
+}
+
+function injectBoToggleInHamburger() {
+  const existing = document.getElementById('boToggleSwitchWrapper');
+  if (existing) existing.remove();
+
+  const topbar = document.getElementById('module-topbar') || document;
+
+  const tipeEl = Array.from(topbar.querySelectorAll('div, span, p'))
+    .find(el => el.children.length === 0 && el.textContent.trim().startsWith('Tipe:'));
+
+  let headerRow = tipeEl ? (tipeEl.closest('div')?.parentElement || tipeEl.parentElement) : null;
+  let menuContainer = headerRow ? headerRow.parentElement : null;
+
+  if (!menuContainer) {
+    const firstActionBtn = Array.from(topbar.querySelectorAll('button'))
+      .find(btn => {
+        const txt = btn.textContent.trim();
+        return txt === 'New Trx' || txt === 'Export CSV';
+      });
+    menuContainer = firstActionBtn ? firstActionBtn.parentElement : null;
+  }
+
+  if (!menuContainer) return;
+
+  if (headerRow) {
+    headerRow.style.display = 'none';
+  }
+
+  const isPbm = currentBo === 'pbm';
+  const wrapper = document.createElement('div');
+  wrapper.id = 'boToggleSwitchWrapper';
+  wrapper.className = 'px-3 pt-2.5 pb-1.5';
+
+  wrapper.innerHTML = `
+    <div class="relative flex items-center bg-[#f1f3f4] dark:bg-[#2d2d2d] rounded-full p-0.5 select-none cursor-pointer w-full"
+         onclick="event.stopPropagation(); switchBo('${isPbm ? 'pbc' : 'pbm'}')">
+      <!-- Slider Background (Geser Kiri-Kanan) -->
+      <div class="absolute top-0.5 bottom-0.5 w-[calc(50%-2px)] rounded-full bg-white dark:bg-[#8ab4f8] shadow-sm transition-transform duration-200 ease-in-out ${isPbm ? 'translate-x-[calc(100%+4px)]' : 'translate-x-0'}"></div>
+
+      <!-- Label Kiri: PBC -->
+      <button type="button"
+              onclick="event.stopPropagation(); switchBo('pbc')"
+              class="relative z-10 flex-1 text-center text-[11px] font-bold py-1 rounded-full transition-colors cursor-pointer ${!isPbm ? 'text-[#1a73e8] dark:text-[#202124]' : 'text-[#5f6368] dark:text-[#9aa0a6]'}">
+        PBC
+      </button>
+
+      <!-- Label Kanan: PBM -->
+      <button type="button"
+              onclick="event.stopPropagation(); switchBo('pbm')"
+              class="relative z-10 flex-1 text-center text-[11px] font-bold py-1 rounded-full transition-colors cursor-pointer ${isPbm ? 'text-[#1a73e8] dark:text-[#202124]' : 'text-[#5f6368] dark:text-[#9aa0a6]'}">
+        PBM
+      </button>
+    </div>
+  `;
+
+  menuContainer.prepend(wrapper);
+}
+
+function subscribeRealtime() {
+  if (realtimeChannel) {
+    _supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+
+  const activeTable = getActiveInventoryTable();
+  realtimeChannel = _supabase
+    .channel(`public:${activeTable}`)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: activeTable }, (payload) => {
+      handleRealtimeUpdate(payload.new);
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: activeTable }, () => {
+      fetchTableData();
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: activeTable }, () => {
+      fetchTableData();
+    })
+    .subscribe();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -99,22 +254,11 @@ document.addEventListener('DOMContentLoaded', () => {
     window.setHeaderReadOnly(!canWriteLogistics());
   }
 
+  initTableFilter();
   setupLogisticsHamburgerMenu();
   fetchTableData();
   preloadSuggestions();
-
-  _supabase
-    .channel('public:inventory')
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'inventory' }, (payload) => {
-      handleRealtimeUpdate(payload.new);
-    })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'inventory' }, () => {
-      fetchTableData();
-    })
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'inventory' }, () => {
-      fetchTableData();
-    })
-    .subscribe();
+  subscribeRealtime();
 });
 
 document.addEventListener('click', (e) => {
@@ -168,15 +312,18 @@ function handleRealtimeUpdate(newRow) {
 }
 
 async function preloadSuggestions() {
+  const activeItemTable = getActiveItemTable();
   try {
     const [usersRes, itemsRes] = await Promise.all([
       _supabase.from('users').select('nama').order('nama', { ascending: true }),
-      _supabase.from('item').select('*').order('item', { ascending: true })
+      _supabase.from(activeItemTable).select('*').order('item', { ascending: true })
     ]);
 
     if (usersRes.data) dbUsersList = Array.from(new Set(usersRes.data.map(u => u.nama).filter(Boolean)));
     if (itemsRes.data) {
       dbItemsList = itemsRes.data.filter(i => i && i.item);
+    } else {
+      dbItemsList = [];
     }
   } catch (err) {
     console.error('Gagal mengambil data referensi saran:', err);
@@ -261,7 +408,7 @@ function handleItemSuggest() {
 
 function handleGlobalSearch(val = '') {
   globalSearchQuery = String(val || '').trim();
-  tableFilter.globalSearchQuery = globalSearchQuery;
+  if (tableFilter) tableFilter.globalSearchQuery = globalSearchQuery;
   currentPage = 1;
   saveStateToSession();
   fetchTableData();
@@ -278,11 +425,14 @@ function clearGlobalSearch() {
 
 async function fetchTableData() {
   const tbody = document.getElementById('tableBody');
+  if (!tbody) return;
   tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Memuat data...</td></tr>`;
 
+  const activeTable = getActiveInventoryTable();
+
   try {
-    let countQuery = _supabase.from('inventory').select('*', { count: 'exact', head: true });
-    countQuery = tableFilter.applyToSupabaseQuery(countQuery);
+    let countQuery = _supabase.from(activeTable).select('*', { count: 'exact', head: true });
+    if (tableFilter) countQuery = tableFilter.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
     if (countErr) throw countErr;
@@ -293,10 +443,10 @@ async function fetchTableData() {
     }
 
     if (totalRows === 0) {
-      tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ditemukan transaksi yang sesuai.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ditemukan transaksi (${currentBo.toUpperCase()}) yang sesuai.</td></tr>`;
       fetchedData = [];
       updatePaginationUI();
-      tableFilter.updateButtonStyles();
+      if (tableFilter) tableFilter.updateButtonStyles();
       return;
     }
 
@@ -306,8 +456,8 @@ async function fetchTableData() {
     const fromIndex = (currentPage - 1) * PAGE_SIZE;
     const toIndex = Math.min(currentPage * PAGE_SIZE - 1, totalRows - 1);
 
-    let dataQuery = _supabase.from('inventory').select('*');
-    dataQuery = tableFilter.applyToSupabaseQuery(dataQuery);
+    let dataQuery = _supabase.from(activeTable).select('*');
+    if (tableFilter) dataQuery = tableFilter.applyToSupabaseQuery(dataQuery);
 
     if (sortConfig.column && sortConfig.direction) {
       dataQuery = dataQuery.order(sortConfig.column, { ascending: sortConfig.direction === 'asc' });
@@ -333,12 +483,13 @@ async function fetchTableData() {
 
 function renderTable() {
   const tbody = document.getElementById('tableBody');
+  if (!tbody) return;
   tbody.innerHTML = '';
 
   if (fetchedData.length === 0) {
     tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Tidak ada data yang sesuai filter.</td></tr>`;
     updatePaginationUI();
-    tableFilter.updateButtonStyles();
+    if (tableFilter) tableFilter.updateButtonStyles();
     return;
   }
 
@@ -368,16 +519,16 @@ function renderTable() {
   });
 
   updatePaginationUI();
-  tableFilter.updateButtonStyles();
+  if (tableFilter) tableFilter.updateButtonStyles();
 }
 
 function toggleFilterMenu(columnKey, event) {
-  tableFilter.toggleMenu(columnKey, event, fetchedData);
+  if (tableFilter) tableFilter.toggleMenu(columnKey, event, fetchedData);
 }
 
 function applySort(direction, column) {
-  sortConfig = { column: column || tableFilter.activeFilterColumn, direction };
-  tableFilter.closePopover();
+  sortConfig = { column: column || (tableFilter ? tableFilter.activeFilterColumn : null), direction };
+  if (tableFilter) tableFilter.closePopover();
   currentPage = 1;
   saveStateToSession();
   fetchTableData();
@@ -388,7 +539,7 @@ function updatePaginationUI() {
   const startRow = totalRows === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const endRow = Math.min(currentPage * PAGE_SIZE, totalRows);
 
-  document.getElementById('pageInfo').innerText = `Menampilkan ${startRow}-${endRow} dari ${totalRows} data`;
+  document.getElementById('pageInfo').innerText = `Menampilkan ${startRow}-${endRow} dari ${totalRows} data (${currentBo.toUpperCase()})`;
   document.getElementById('totalPagesText').innerText = `/ ${totalPages}`;
   document.getElementById('jumpPageInput').value = currentPage;
 
@@ -456,11 +607,13 @@ function openModal(mode, data = null) {
   document.getElementById('editNo').value = '';
 
   if (mode === 'add') {
-    title.innerText = 'Tambah Transaksi Baru';
+    title.innerText = `Tambah Transaksi Baru (${currentBo.toUpperCase()})`;
     btnDelete.classList.add('hidden');
     document.getElementById('inputDate').value = new Date().toISOString().slice(0, 10);
   } else if (mode === 'edit' && data) {
-    title.innerText = allowWrite ? `Edit Transaksi #${data.no}` : `Detail Transaksi #${data.no} (Read Only)`;
+    title.innerText = allowWrite
+      ? `Edit Transaksi #${data.no} (${currentBo.toUpperCase()})`
+      : `Detail Transaksi #${data.no} (${currentBo.toUpperCase()} - Read Only)`;
     if (allowWrite) {
       btnDelete.classList.remove('hidden');
     } else {
@@ -477,7 +630,6 @@ function openModal(mode, data = null) {
     document.getElementById('inputNote').value = data.note || '';
   }
 
-  // Kunci form jika user hanya memiliki izin Read Only (R)
   form.querySelectorAll('input:not([type="hidden"]), textarea, select').forEach(el => {
     el.disabled = !allowWrite;
   });
@@ -504,25 +656,24 @@ async function saveData(e) {
     return;
   }
 
+  const activeTable = getActiveInventoryTable();
   const no = document.getElementById('editNo').value;
   const userInput = document.getElementById('inputUser').value.trim();
   const itemInput = document.getElementById('inputItem').value.trim();
 
-  // Restriction: Check if the entered user exists in dbUsersList
   const matchedUser = dbUsersList.find(name => name && name.toLowerCase() === userInput.toLowerCase());
   if (!matchedUser) {
     alert('Nama tidak terdaftar! Silakan pilih nama dari daftar saran yang tersedia.');
     return;
   }
 
-  // Restriction: Check if the entered item exists in dbItemsList
   const matchedItem = dbItemsList.find(d => {
     const itemName = typeof d === 'object' ? d.item : d;
     return itemName && itemName.toLowerCase() === itemInput.toLowerCase();
   });
 
   if (!matchedItem) {
-    alert('Item tidak terdaftar! Silakan pilih item dari daftar yang tersedia.');
+    alert(`Item tidak terdaftar di master ${currentBo.toUpperCase()}! Silakan pilih item dari daftar yang tersedia.`);
     return;
   }
 
@@ -539,15 +690,15 @@ async function saveData(e) {
 
   try {
     if (no) {
-      const { error } = await _supabase.from('inventory').update(payload).eq('no', no);
+      const { error } = await _supabase.from(activeTable).update(payload).eq('no', no);
       if (error) throw error;
     } else {
-      const { error } = await _supabase.from('inventory').insert([payload]);
+      const { error } = await _supabase.from(activeTable).insert([payload]);
       if (error) throw error;
     }
 
     closeModal();
-    tableFilter.dbFilterOptions = {}; 
+    if (tableFilter) tableFilter.dbFilterOptions = {};
   } catch (err) {
     alert('Gagal menyimpan data: ' + err.message);
   }
@@ -561,14 +712,16 @@ async function deleteDataInModal() {
   const no = document.getElementById('editNo').value;
   if (!no) return;
 
-  if (!confirm(`Apakah Anda yakin ingin menghapus transaksi #${no}?`)) return;
+  if (!confirm(`Apakah Anda yakin ingin menghapus transaksi #${no} (${currentBo.toUpperCase()})?`)) return;
+
+  const activeTable = getActiveInventoryTable();
 
   try {
-    const { error } = await _supabase.from('inventory').delete().eq('no', no);
+    const { error } = await _supabase.from(activeTable).delete().eq('no', no);
     if (error) throw error;
 
     closeModal();
-    tableFilter.dbFilterOptions = {}; 
+    if (tableFilter) tableFilter.dbFilterOptions = {};
   } catch (err) {
     alert('Gagal menghapus data: ' + err.message);
   }
@@ -576,9 +729,10 @@ async function deleteDataInModal() {
 
 async function openExportModal() {
   const modal = document.getElementById('exportModal');
+  const activeTable = getActiveInventoryTable();
 
   try {
-    const { data, error } = await _supabase.from('inventory').select('item').not('item', 'is', null);
+    const { data, error } = await _supabase.from(activeTable).select('item').not('item', 'is', null);
     if (error) throw error;
 
     dbExportItemsList = Array.from(new Set(data.map(i => i.item).filter(Boolean))).sort();
@@ -662,11 +816,12 @@ async function processExportCSV() {
     return;
   }
 
+  const activeTable = getActiveInventoryTable();
   const startDate = document.getElementById('exportStartDate').value;
   const endDate = document.getElementById('exportEndDate').value;
 
   try {
-    let query = _supabase.from('inventory').select('*').in('item', selectedExportItems).order('no', { ascending: false });
+    let query = _supabase.from(activeTable).select('*').in('item', selectedExportItems).order('no', { ascending: false });
 
     if (startDate) query = query.gte('date', startDate);
     if (endDate) query = query.lte('date', endDate);
@@ -690,7 +845,7 @@ async function processExportCSV() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `inventory_export_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute('download', `${activeTable}_export_${new Date().toISOString().slice(0,10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -711,3 +866,5 @@ function escapeHtml(str) {
     .replace(/"/g, '"')
     .replace(/'/g, '');
 }
+
+window.switchBo = switchBo;

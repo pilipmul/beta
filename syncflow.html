@@ -181,6 +181,36 @@
             top: 14px;
             right: 18px;
             z-index: 100;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* Toggle PBC / PBM khusus user TCBU */
+        .bo-toggle-wrapper {
+            display: none;
+            align-items: center;
+            background: var(--bg-input-readonly);
+            border: 1px solid var(--border-color);
+            border-radius: 999px;
+            padding: 2px;
+        }
+        .bo-toggle-btn {
+            border: none;
+            background: transparent;
+            color: var(--text-secondary);
+            font-size: 10px;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 999px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            line-height: 1.2;
+        }
+        .bo-toggle-btn.active {
+            background: #1A73E8;
+            color: #FFFFFF;
+            box-shadow: 0 1px 3px rgba(26, 115, 232, 0.35);
         }
 
         .ga-mode-btn {
@@ -486,6 +516,12 @@
             </div>
 
             <div class="ga-btn-wrapper">
+                <!-- Toggle BO (Hanya tampil jika user.bo === 'tcbu') -->
+                <div id="boToggleWrapper" class="bo-toggle-wrapper">
+                    <button type="button" id="boBtnPBC" class="bo-toggle-btn active" onclick="switchBO('pbc')">PBC</button>
+                    <button type="button" id="boBtnPBM" class="bo-toggle-btn" onclick="switchBO('pbm')">PBM</button>
+                </div>
+
                 <button type="button" id="btnGABase" onclick="handleGABtnClick(event)" class="ga-mode-btn off">
                     GA
                 </button>
@@ -502,7 +538,7 @@
             <div id="popupToast" class="popup-toast"></div>
 
             <div style="display: flex; flex-direction: column; justify-content: center; align-items: center; margin: 12px 0 16px 0; width: 100%; gap: 6px;">
-                <img id="titleBtn" src="https://raw.githubusercontent.com/pilipmul/PBC-cek-Piutang/c917d70c8d2a8f1630b8dd1400a2d13c2aa55d65/Title%20PBC%20B.png" alt="PBC SyncFlow" style="display: block; margin: 0 auto;">
+                <img id="titleBtn" src="https://raw.githubusercontent.com/pilipmul/PBC-cek-Piutang/main/Title%20PBC%20D.png" alt="PBC SyncFlow" style="display: block; margin: 0 auto;">
                 <span id="readOnlyBadge" class="hidden px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/60">Read Only</span>
             </div>
             
@@ -583,6 +619,57 @@
         }
 
         const activeUser = getUserSession();
+
+        // Konfigurasi BO & Tabel Database
+        const userBO = activeUser && activeUser.bo ? String(activeUser.bo).trim().toLowerCase() : 'pbc';
+        let activeBO = (userBO === 'pbm') ? 'pbm' : 'pbc';
+
+        function getInventoryTable() {
+            return activeBO === 'pbm' ? 'inventory_pbm' : 'inventory';
+        }
+
+        function getItemTable() {
+            return activeBO === 'pbm' ? 'item_pbm' : 'item';
+        }
+
+        function initBOToggle() {
+            const wrapper = document.getElementById('boToggleWrapper');
+            if (!wrapper) return;
+
+            if (userBO === 'tcbu') {
+                wrapper.style.display = 'inline-flex';
+                updateBOToggleUI();
+            } else {
+                wrapper.style.display = 'none';
+            }
+            updateHistoryTitle();
+        }
+
+        function updateBOToggleUI() {
+            const btnPBC = document.getElementById('boBtnPBC');
+            const btnPBM = document.getElementById('boBtnPBM');
+            if (btnPBC) btnPBC.classList.toggle('active', activeBO === 'pbc');
+            if (btnPBM) btnPBM.classList.toggle('active', activeBO === 'pbm');
+        }
+
+        function updateHistoryTitle() {
+            const titleEl = document.getElementById('historyTitle');
+            if (titleEl) {
+                titleEl.textContent = `~50 Trx Terakhir (${activeBO.toUpperCase()})`;
+            }
+        }
+
+        function switchBO(newBO) {
+            if (userBO !== 'tcbu') return;
+            const target = newBO === 'pbm' ? 'pbm' : 'pbc';
+            if (activeBO === target) return;
+
+            activeBO = target;
+            updateBOToggleUI();
+            updateHistoryTitle();
+            showToast(`📍 Database: ${activeBO.toUpperCase()}`);
+            fetchDataAndUpdateUI();
+        }
 
         let nameData = [], itemData = [], itemStock = {}, lastTransactions = [], gaMode = false, activeTextarea = null, longPressTimer, passAction = "", currentMode = "", currentItems = [], currentName = "";
 
@@ -741,7 +828,7 @@
                 if (activeUser && activeUser.nama) userList.push(activeUser.nama);
                 nameData = [...new Set(userList)];
 
-                const { data: dbItems } = await supabaseClient.from('item').select('item, balance');
+                const { data: dbItems } = await supabaseClient.from(getItemTable()).select('item, balance');
                 if (dbItems) {
                     itemData = [...new Set(dbItems.map(d => d.item).filter(Boolean))];
                     itemStock = {};
@@ -751,7 +838,7 @@
                 }
 
                 const { data: trxData, error: errTrx } = await supabaseClient
-                    .from('inventory')
+                    .from(getInventoryTable())
                     .select('user, item, "in", "out", date, note, no')
                     .order('no', { ascending: false })
                     .limit(50);
@@ -867,7 +954,7 @@
             }
             
             currentMode = mode; 
-            document.getElementById("confirmTitle").innerText = mode.toUpperCase(); 
+            document.getElementById("confirmTitle").innerText = `${mode.toUpperCase()} (${activeBO.toUpperCase()})`; 
             document.getElementById("confirmItems").innerHTML = currentItems.map(i => `- ${i.item}: <span style="color:#EA4335;">${i.qty}</span>`).join('<br>'); 
             document.getElementById("confirmPopup").style.display = "flex"; 
             
@@ -894,7 +981,7 @@
                 }));
 
                 const { error } = await supabaseClient
-                    .from('inventory')
+                    .from(getInventoryTable())
                     .insert(payload);
 
                 if (error) throw error;
@@ -931,7 +1018,7 @@
         }
 
         function showToast(m) { const t = document.getElementById("popupToast"); t.textContent = m; t.style.display = "block"; setTimeout(() => t.style.display="none", 2500); }
-        function showSuccessPopup(m, its) { document.getElementById("successMode").textContent = m.toUpperCase(); document.getElementById("successItems").innerHTML = its.map(i => `• ${i.item}: <span style="color:#EA4335;">${i.qty}</span>`).join('<br>'); document.getElementById("successPopup").style.display = "flex"; }
+        function showSuccessPopup(m, its) { document.getElementById("successMode").textContent = `${m.toUpperCase()} (${activeBO.toUpperCase()})`; document.getElementById("successItems").innerHTML = its.map(i => `• ${i.item}: <span style="color:#EA4335;">${i.qty}</span>`).join('<br>'); document.getElementById("successPopup").style.display = "flex"; }
         function closeSuccessPopup() { document.getElementById("successPopup").style.display = "none"; }
         function closeConfirmPopup() { document.getElementById("confirmPopup").style.display = "none"; }
         function closePassPopup() { document.getElementById("passPopup").style.display = "none"; }
@@ -1026,6 +1113,7 @@
         document.getElementById("btnOut").onclick = () => handleSubmit("out");
         
         window.onload = function() {
+            initBOToggle();
             applySyncflowReadOnlyUI();
             fetchDataAndUpdateUI();
 

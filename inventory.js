@@ -1,11 +1,48 @@
 /**
- * Logika Utama Modul Inventory (Mode Casual & Switching Tampilan)
+ * Logika Utama Modul Inventory (Mode Casual & Switching Tampilan + Multi-BO PBC/PBM)
  * Terintegrasi murni dengan TableFilterManager (table-filter.js) & header-template.js
  */
 
 const SUPABASE_URL = 'https://sfblelnbczlvykqemhtm.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_9k7sUNqlqhRqjkUtSNpFPQ_VAspSZT0';
 const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// ==================== DETEKSI BO & MULTI-TABLE ====================
+function getCurrentUserMeta() {
+  try {
+    const raw = localStorage.getItem('user') || sessionStorage.getItem('user');
+    if (!raw) return { bo: 'pbc', isSuperAdmin: false };
+    const parsed = JSON.parse(raw);
+    const userData = parsed.data || parsed;
+    const username = String(userData?.nama || userData?.username || '').trim().toLowerCase();
+    const rawBo = String(userData?.bo || '').trim().toLowerCase();
+    const isSuperAdmin = username === 'dede hidayat' || rawBo === 'tcbu' || rawBo === 'all';
+    return { bo: rawBo || 'pbc', isSuperAdmin };
+  } catch {
+    return { bo: 'pbc', isSuperAdmin: false };
+  }
+}
+
+const USER_META = getCurrentUserMeta();
+const CAN_SWITCH_BO = USER_META.isSuperAdmin;
+
+let currentBo = (() => {
+  if (CAN_SWITCH_BO) {
+    const saved = (sessionStorage.getItem('inventory_activeBo') || 'pbc').toLowerCase();
+    return saved === 'pbm' ? 'pbm' : 'pbc';
+  }
+  return USER_META.bo === 'pbm' ? 'pbm' : 'pbc';
+})();
+
+function getActiveTableName() {
+  return currentBo === 'pbm' ? 'item_pbm' : 'item';
+}
+
+function getStoragePrefix() {
+  return `inventory_${currentBo}_`;
+}
+
+// ===================================================================
 
 const PAGE_SIZE = 200;
 let currentPage = 1;
@@ -14,10 +51,11 @@ let rawDataMap = new Map();
 let fetchedData = [];
 
 let casualFilterManager = null;
+let realtimeChannel = null;
 let currentViewMode = 'casual'; // 'casual' atau 'analisa'
 
-let globalSearchQuery = sessionStorage.getItem('inventory_globalSearchQuery') || '';
-let sortConfig = JSON.parse(sessionStorage.getItem('inventory_sortConfig')) || { column: null, direction: null };
+let globalSearchQuery = sessionStorage.getItem(`${getStoragePrefix()}globalSearchQuery`) || '';
+let sortConfig = JSON.parse(sessionStorage.getItem(`${getStoragePrefix()}sortConfig`)) || { column: null, direction: null };
 
 function canWriteInventory() {
   if (typeof window.canWriteModule === 'function') {
@@ -27,9 +65,36 @@ function canWriteInventory() {
 }
 
 function saveStateToSession() {
-  sessionStorage.setItem('inventory_globalSearchQuery', globalSearchQuery);
-  sessionStorage.setItem('inventory_sortConfig', JSON.stringify(sortConfig));
+  const prefix = getStoragePrefix();
+  sessionStorage.setItem(`${prefix}globalSearchQuery`, globalSearchQuery);
+  sessionStorage.setItem(`${prefix}sortConfig`, JSON.stringify(sortConfig));
+  sessionStorage.setItem('inventory_activeBo', currentBo);
   if (casualFilterManager) casualFilterManager.saveToSession();
+}
+
+function switchBo(targetBo) {
+  if (!CAN_SWITCH_BO) return;
+  const nextBo = targetBo === 'pbm' ? 'pbm' : 'pbc';
+  if (nextBo === currentBo) return;
+
+  currentBo = nextBo;
+  sessionStorage.setItem('inventory_activeBo', currentBo);
+
+  // Muat ulang state pencarian & sort khusus BO yang baru dipilih
+  const prefix = getStoragePrefix();
+  globalSearchQuery = sessionStorage.getItem(`${prefix}globalSearchQuery`) || '';
+  sortConfig = JSON.parse(sessionStorage.getItem(`${prefix}sortConfig`)) || { column: null, direction: null };
+  window.globalSearchQuery = globalSearchQuery;
+
+  const searchInput = document.getElementById('globalSearchInput');
+  if (searchInput) searchInput.value = globalSearchQuery;
+
+  currentPage = 1;
+  casualFilterManager = null; // Reset agar TableFilterManager mengarah ke tabel & storageKey baru
+
+  subscribeRealtime();
+  renderHamburgerMenu();
+  renderCurrentView();
 }
 
 function switchViewMode(mode) {
@@ -81,9 +146,75 @@ function renderHamburgerMenu() {
   });
 
   renderHamburgerItems({
-    activeBoLabel: '',
+    activeBoLabel: '', // Hilangkan teks "Tipe: PBC [Aktif]"
     actions
   });
+
+  // Suntikkan Toggle Geser Kiri-Kanan "PBC | PBM" khusus TCBU / Superadmin
+  if (CAN_SWITCH_BO) {
+    injectBoToggleInHamburger();
+  }
+}
+
+function injectBoToggleInHamburger() {
+  const existing = document.getElementById('boToggleSwitchWrapper');
+  if (existing) existing.remove();
+
+  const topbar = document.getElementById('module-topbar') || document;
+
+  // Cari menu dropdown hamburger (baik lewat elemen "Tipe:" maupun tombol aksi pertama)
+  const tipeEl = Array.from(topbar.querySelectorAll('div, span, p'))
+    .find(el => el.children.length === 0 && el.textContent.trim().startsWith('Tipe:'));
+
+  let headerRow = tipeEl ? (tipeEl.closest('div')?.parentElement || tipeEl.parentElement) : null;
+  let menuContainer = headerRow ? headerRow.parentElement : null;
+
+  // Jika teks "Tipe:" sudah tidak dirender, cari container dropdown dari tombol menu pertama
+  if (!menuContainer) {
+    const firstActionBtn = Array.from(topbar.querySelectorAll('button'))
+      .find(btn => {
+        const txt = btn.textContent.trim();
+        return txt === 'Analisys View' || txt === 'Casual View' || txt === 'Add Item' || txt === 'Export CSV';
+      });
+    menuContainer = firstActionBtn ? firstActionBtn.parentElement : null;
+  }
+
+  if (!menuContainer) return;
+
+  // Sembunyikan baris "Tipe: PBC [Aktif]" jika masih ada di DOM
+  if (headerRow) {
+    headerRow.style.display = 'none';
+  }
+
+  const isPbm = currentBo === 'pbm';
+  const wrapper = document.createElement('div');
+  wrapper.id = 'boToggleSwitchWrapper';
+  // Tanpa class border-b agar tidak muncul garis double
+  wrapper.className = 'px-3 pt-2.5 pb-1.5';
+
+  wrapper.innerHTML = `
+    <div class="relative flex items-center bg-[#f1f3f4] dark:bg-[#2d2d2d] rounded-full p-0.5 select-none cursor-pointer w-full"
+         onclick="event.stopPropagation(); switchBo('${isPbm ? 'pbc' : 'pbm'}')">
+      <!-- Slider Background (Geser Kiri-Kanan) -->
+      <div class="absolute top-0.5 bottom-0.5 w-[calc(50%-2px)] rounded-full bg-white dark:bg-[#8ab4f8] shadow-sm transition-transform duration-200 ease-in-out ${isPbm ? 'translate-x-[calc(100%+4px)]' : 'translate-x-0'}"></div>
+
+      <!-- Label Kiri: PBC -->
+      <button type="button"
+              onclick="event.stopPropagation(); switchBo('pbc')"
+              class="relative z-10 flex-1 text-center text-[11px] font-bold py-1 rounded-full transition-colors cursor-pointer ${!isPbm ? 'text-[#1a73e8] dark:text-[#202124]' : 'text-[#5f6368] dark:text-[#9aa0a6]'}">
+        PBC
+      </button>
+
+      <!-- Label Kanan: PBM -->
+      <button type="button"
+              onclick="event.stopPropagation(); switchBo('pbm')"
+              class="relative z-10 flex-1 text-center text-[11px] font-bold py-1 rounded-full transition-colors cursor-pointer ${isPbm ? 'text-[#1a73e8] dark:text-[#202124]' : 'text-[#5f6368] dark:text-[#9aa0a6]'}">
+        PBM
+      </button>
+    </div>
+  `;
+
+  menuContainer.prepend(wrapper);
 }
 
 function renderCurrentView() {
@@ -108,15 +239,18 @@ function renderCurrentView() {
 function initCasualFilterManager() {
   if (typeof TableFilterManager === 'undefined') return;
 
-  if (!casualFilterManager) {
+  const activeTable = getActiveTableName();
+  const storageKey = `${getStoragePrefix()}filterSelections`;
+
+  if (!casualFilterManager || casualFilterManager.tableName !== activeTable) {
     casualFilterManager = new TableFilterManager({
-      tableName: 'item',
+      tableName: activeTable,
       supabaseClient: _supabase,
       columns: ['no', 'item', 'code', 'satuan', 'coa', 'balance', 'project'],
       searchColumns: ['item', 'code', 'satuan', 'coa', 'project'],
       numericColumns: ['no', 'balance'],
       dateColumns: [],
-      storageKey: 'inventory_filterSelections',
+      storageKey: storageKey,
       globalSearchQuery: globalSearchQuery,
       onFilterChange: () => {
         currentPage = 1;
@@ -131,6 +265,22 @@ function initCasualFilterManager() {
     casualFilterManager.globalSearchQuery = globalSearchQuery;
     casualFilterManager.bindGlobalHelpers();
   }
+}
+
+function subscribeRealtime() {
+  if (realtimeChannel) {
+    _supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+
+  const activeTable = getActiveTableName();
+  realtimeChannel = _supabase
+    .channel(`public:${activeTable}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: activeTable }, () => {
+      if (currentViewMode === 'casual') fetchTableData();
+      else if (typeof runSpecificAnalysis === 'function') runSpecificAnalysis();
+    })
+    .subscribe();
 }
 
 function getCasualViewHtml() {
@@ -256,14 +406,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   renderHamburgerMenu();
   renderCurrentView();
-
-  _supabase
-    .channel('public:item')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'item' }, () => {
-      if (currentViewMode === 'casual') fetchTableData();
-      else if (typeof runSpecificAnalysis === 'function') runSpecificAnalysis();
-    })
-    .subscribe();
+  subscribeRealtime();
 });
 
 async function fetchTableData() {
@@ -271,8 +414,10 @@ async function fetchTableData() {
   if (!tbody) return;
   tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Memuat data...</td></tr>`;
 
+  const activeTable = getActiveTableName();
+
   try {
-    let countQuery = _supabase.from('item').select('*', { count: 'exact', head: true });
+    let countQuery = _supabase.from(activeTable).select('*', { count: 'exact', head: true });
     if (casualFilterManager) countQuery = casualFilterManager.applyToSupabaseQuery(countQuery);
 
     const { count, error: countErr } = await countQuery;
@@ -282,7 +427,7 @@ async function fetchTableData() {
     if (typeof setHeaderCount === 'function') setHeaderCount(totalRows);
 
     if (totalRows === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data inventory tidak ditemukan.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#5f6368] dark:text-[#9aa0a6]">Data inventory (${currentBo.toUpperCase()}) tidak ditemukan.</td></tr>`;
       fetchedData = [];
       updatePaginationUI();
       if (casualFilterManager) casualFilterManager.updateButtonStyles();
@@ -295,7 +440,7 @@ async function fetchTableData() {
     const fromIndex = (currentPage - 1) * PAGE_SIZE;
     const toIndex = Math.min(currentPage * PAGE_SIZE - 1, totalRows - 1);
 
-    let dataQuery = _supabase.from('item').select('*');
+    let dataQuery = _supabase.from(activeTable).select('*');
     if (casualFilterManager) dataQuery = casualFilterManager.applyToSupabaseQuery(dataQuery);
 
     if (sortConfig.column && sortConfig.direction) {
@@ -384,7 +529,7 @@ function updatePaginationUI() {
   const startRow = totalRows === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const endRow = Math.min(currentPage * PAGE_SIZE, totalRows);
 
-  pageInfo.innerText = `Menampilkan ${startRow}-${endRow} dari ${totalRows} data`;
+  pageInfo.innerText = `Menampilkan ${startRow}-${endRow} dari ${totalRows} data (${currentBo.toUpperCase()})`;
   document.getElementById('totalPagesText').innerText = `/ ${totalPages}`;
   document.getElementById('jumpPageInput').value = currentPage;
 
@@ -452,10 +597,12 @@ function openModal(mode, data = null) {
   document.getElementById('editNo').value = '';
 
   if (mode === 'add') {
-    title.innerText = 'Add New Item';
+    title.innerText = `Add New Item (${currentBo.toUpperCase()})`;
     btnDelete.classList.add('hidden');
   } else if (mode === 'edit' && data) {
-    title.innerText = allowWrite ? `Edit Item #${data.no}` : `Detail Item #${data.no} (Read Only)`;
+    title.innerText = allowWrite
+      ? `Edit Item #${data.no} (${currentBo.toUpperCase()})`
+      : `Detail Item #${data.no} (${currentBo.toUpperCase()} - Read Only)`;
     if (allowWrite) {
       btnDelete.classList.remove('hidden');
     } else {
@@ -495,6 +642,7 @@ async function saveData(e) {
     return;
   }
 
+  const activeTable = getActiveTableName();
   const editNo = document.getElementById('editNo').value;
   const item = document.getElementById('inputItem').value.trim();
   const code = document.getElementById('inputCode').value.trim() || null;
@@ -506,14 +654,14 @@ async function saveData(e) {
       const payloadUpdate = { item, code, satuan, project };
 
       const { error } = await _supabase
-        .from('item')
+        .from(activeTable)
         .update(payloadUpdate)
         .eq('no', editNo);
 
       if (error) throw error;
     } else {
       const { data: maxNoData, error: maxNoError } = await _supabase
-        .from('item')
+        .from(activeTable)
         .select('no')
         .order('no', { ascending: false })
         .limit(1);
@@ -528,7 +676,7 @@ async function saveData(e) {
       const payloadInsert = { no: nextNo, item, code, satuan, project };
 
       const { error } = await _supabase
-        .from('item')
+        .from(activeTable)
         .insert([payloadInsert]);
 
       if (error) throw error;
@@ -551,11 +699,13 @@ async function deleteDataInModal() {
   const no = document.getElementById('editNo').value;
   if (!no) return;
 
-  if (!confirm(`Apakah Anda yakin ingin menghapus item #${no}?`)) return;
+  if (!confirm(`Apakah Anda yakin ingin menghapus item #${no} (${currentBo.toUpperCase()})?`)) return;
+
+  const activeTable = getActiveTableName();
 
   try {
     const { error } = await _supabase
-      .from('item')
+      .from(activeTable)
       .delete()
       .eq('no', no);
 
@@ -580,8 +730,10 @@ async function exportCSV() {
     return;
   }
 
+  const activeTable = getActiveTableName();
+
   try {
-    let query = _supabase.from('item').select('*').order('no', { ascending: true });
+    let query = _supabase.from(activeTable).select('*').order('no', { ascending: true });
     if (casualFilterManager) query = casualFilterManager.applyToSupabaseQuery(query);
 
     const { data, error } = await query;
@@ -604,7 +756,7 @@ async function exportCSV() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `item_master_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute('download', `${activeTable}_master_${new Date().toISOString().slice(0,10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -615,3 +767,4 @@ async function exportCSV() {
 }
 
 window.switchViewMode = switchViewMode;
+window.switchBo = switchBo;

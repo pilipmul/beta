@@ -194,7 +194,7 @@
       }
     }
 
-    /* Munculkan tooltip & efek ikon saat kolom disorot (tanpa highlight background kolom) */
+    /* Munculkan tooltip & efek ikon saat kolom disorot */
     th.col-hovered .col-tooltip {
       opacity: 1;
       visibility: visible;
@@ -258,10 +258,34 @@
 
   <div id="main-content" class="flex-1 w-full h-full flex flex-col overflow-hidden">
 
-<!-- HEADER RESPONSIVE -->
+    <!-- HEADER RESPONSIVE -->
     <header class="bg-white dark:bg-[#1e1e1e] border-b border-[#dadce0] dark:border-[#3c4043] px-3 sm:px-4 h-[45px] sm:h-[49px] sticky top-0 z-40 flex items-center justify-between gap-2 shrink-0">
-      <div class="flex items-center gap-1.5 shrink-0">
+      <div class="flex items-center gap-2 sm:gap-3 shrink-0">
         <h2 class="font-bold text-xs sm:text-sm text-[#202124] dark:text-[#e8eaed]">Access Control</h2>
+
+        <!-- Toggle Slide PBC | PBM (Muncul khusus TCBU / Superadmin) -->
+        <div id="boToggleContainer" class="hidden">
+          <div id="boToggleSlide" onclick="switchBo(currentBo === 'pbm' ? 'pbc' : 'pbm')"
+               class="relative flex items-center bg-[#f1f3f4] dark:bg-[#2d2d2d] rounded-full p-0.5 select-none cursor-pointer w-[92px] sm:w-[100px] border border-[#dadce0] dark:border-[#3c4043]">
+            <!-- Slider Background -->
+            <div id="boToggleSlider"
+                 class="absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white dark:bg-[#8ab4f8] shadow-sm transition-transform duration-200 ease-in-out"></div>
+
+            <!-- Tombol Kiri: PBC -->
+            <button type="button" id="btnBoPbc"
+                    onclick="event.stopPropagation(); switchBo('pbc')"
+                    class="relative z-10 flex-1 text-center text-[10px] sm:text-[11px] font-bold py-0.5 rounded-full transition-colors cursor-pointer">
+              PBC
+            </button>
+
+            <!-- Tombol Kanan: PBM -->
+            <button type="button" id="btnBoPbm"
+                    onclick="event.stopPropagation(); switchBo('pbm')"
+                    class="relative z-10 flex-1 text-center text-[10px] sm:text-[11px] font-bold py-0.5 rounded-full transition-colors cursor-pointer">
+              PBM
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="flex items-center gap-2 sm:gap-4 flex-1 justify-end max-w-xs sm:max-w-md">
@@ -271,7 +295,7 @@
         </p>
 
         <!-- Search Bar -->
-        <div class="relative flex items-center w-full max-w-[150px] xs:max-w-[180px] sm:max-w-64">
+        <div class="relative flex items-center w-full max-w-[140px] xs:max-w-[170px] sm:max-w-64">
           <svg class="absolute left-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
           </svg>
@@ -363,28 +387,115 @@
     
     const supabaseClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
+    // ==================== DETEKSI BO & TOGGLE PBC/PBM ====================
+    function getCurrentUserMeta() {
+      try {
+        const userData = window.currentUser || {};
+        const username = String(userData?.nama || userData?.username || '').trim().toLowerCase();
+        const rawBo = String(userData?.bo || '').trim().toLowerCase();
+        const isSuperAdmin = username === 'dede hidayat' || rawBo === 'tcbu' || rawBo === 'all';
+        return { bo: rawBo || 'pbc', isSuperAdmin };
+      } catch {
+        return { bo: 'pbc', isSuperAdmin: false };
+      }
+    }
+
+    const USER_META = getCurrentUserMeta();
+    const CAN_SWITCH_BO = USER_META.isSuperAdmin;
+
+    let currentBo = (() => {
+      if (CAN_SWITCH_BO) {
+        const saved = (sessionStorage.getItem('access_activeBo') || 'pbc').toLowerCase();
+        return saved === 'pbm' ? 'pbm' : 'pbc';
+      }
+      return USER_META.bo === 'pbm' ? 'pbm' : 'pbc';
+    })();
+
+    function getStoragePrefix() {
+      return `access_${currentBo}_`;
+    }
+
+    function updateBoToggleUI() {
+      const container = document.getElementById('boToggleContainer');
+      if (!container) return;
+
+      if (!CAN_SWITCH_BO) {
+        container.classList.add('hidden');
+        return;
+      }
+
+      container.classList.remove('hidden');
+      const isPbm = currentBo === 'pbm';
+      const slider = document.getElementById('boToggleSlider');
+      const btnPbc = document.getElementById('btnBoPbc');
+      const btnPbm = document.getElementById('btnBoPbm');
+
+      if (slider) {
+        slider.style.transform = isPbm ? 'translateX(100%)' : 'translateX(0)';
+      }
+
+      if (btnPbc) {
+        btnPbc.className = `relative z-10 flex-1 text-center text-[10px] sm:text-[11px] font-bold py-0.5 rounded-full transition-colors cursor-pointer ${
+          !isPbm ? 'text-[#1a73e8] dark:text-[#202124]' : 'text-[#5f6368] dark:text-[#9aa0a6]'
+        }`;
+      }
+
+      if (btnPbm) {
+        btnPbm.className = `relative z-10 flex-1 text-center text-[10px] sm:text-[11px] font-bold py-0.5 rounded-full transition-colors cursor-pointer ${
+          isPbm ? 'text-[#1a73e8] dark:text-[#202124]' : 'text-[#5f6368] dark:text-[#9aa0a6]'
+        }`;
+      }
+    }
+
+    function loadBoStateFromSession() {
+      const prefix = getStoragePrefix();
+      globalSearchQuery = sessionStorage.getItem(`${prefix}globalSearchQuery`) || '';
+      sortConfig = JSON.parse(sessionStorage.getItem(`${prefix}sortConfig`)) || { column: null, direction: null };
+
+      filterSelections = {};
+      try {
+        const savedFilters = JSON.parse(sessionStorage.getItem(`${prefix}filterSelections`));
+        if (savedFilters && typeof savedFilters === 'object') {
+          Object.keys(savedFilters).forEach(key => {
+            if (Array.isArray(savedFilters[key])) {
+              filterSelections[key] = new Set(savedFilters[key]);
+            }
+          });
+        }
+      } catch {
+        filterSelections = {};
+      }
+
+      const searchInput = document.getElementById('globalSearchInput');
+      const btnClear = document.getElementById('btnClearSearch');
+      if (searchInput) searchInput.value = globalSearchQuery;
+      if (btnClear) btnClear.classList.toggle('hidden', globalSearchQuery === '');
+    }
+
+    function switchBo(targetBo) {
+      if (!CAN_SWITCH_BO) return;
+      const nextBo = targetBo === 'pbm' ? 'pbm' : 'pbc';
+      if (nextBo === currentBo) return;
+
+      currentBo = nextBo;
+      sessionStorage.setItem('access_activeBo', currentBo);
+
+      closeFilterPopover();
+      loadBoStateFromSession();
+      dbFilterOptions = {};
+      updateBoToggleUI();
+      processAndRenderUsers();
+    }
+    // ===================================================================
+
     let allUsers = [], displayedUsers = [];
     let dbFilterOptions = {};
     let activeFilterColumn = null;
     let draftFilterSelections = new Set();
 
-    // Memuat state tersimpan dari sessionStorage
-    let globalSearchQuery = sessionStorage.getItem('access_globalSearchQuery') || '';
-    let sortConfig = JSON.parse(sessionStorage.getItem('access_sortConfig')) || { column: null, direction: null };
-    
+    let globalSearchQuery = '';
+    let sortConfig = { column: null, direction: null };
     let filterSelections = {};
-    try {
-      const savedFilters = JSON.parse(sessionStorage.getItem('access_filterSelections'));
-      if (savedFilters && typeof savedFilters === 'object') {
-        Object.keys(savedFilters).forEach(key => {
-          if (Array.isArray(savedFilters[key])) {
-            filterSelections[key] = new Set(savedFilters[key]);
-          }
-        });
-      }
-    } catch {
-      filterSelections = {};
-    }
 
     // Metadata Ikon & Warna (sesuai header-template.js)
     const MODULE_META = [
@@ -493,7 +604,6 @@
       });
     }
 
-    // Tampilkan tooltip di header saat bagian mana pun di sepanjang kolom disorot
     function initColumnTooltipTrigger() {
       const table = document.getElementById('accessTable');
       if (!table) return;
@@ -531,14 +641,8 @@
 
       renderModuleHeaders();
       initColumnTooltipTrigger();
-
-      if (globalSearchQuery) {
-        const searchInput = document.getElementById('globalSearchInput');
-        const btnClear = document.getElementById('btnClearSearch');
-        if (searchInput) searchInput.value = globalSearchQuery;
-        if (btnClear) btnClear.classList.remove('hidden');
-      }
-
+      loadBoStateFromSession();
+      updateBoToggleUI();
       fetchUsers();
     });
 
@@ -550,8 +654,10 @@
     });
 
     function saveStateToSession() {
-      sessionStorage.setItem('access_globalSearchQuery', globalSearchQuery);
-      sessionStorage.setItem('access_sortConfig', JSON.stringify(sortConfig));
+      const prefix = getStoragePrefix();
+      sessionStorage.setItem(`${prefix}globalSearchQuery`, globalSearchQuery);
+      sessionStorage.setItem(`${prefix}sortConfig`, JSON.stringify(sortConfig));
+      sessionStorage.setItem('access_activeBo', currentBo);
 
       const serializableFilters = {};
       Object.keys(filterSelections).forEach(key => {
@@ -559,10 +665,17 @@
           serializableFilters[key] = Array.from(filterSelections[key]);
         }
       });
-      sessionStorage.setItem('access_filterSelections', JSON.stringify(serializableFilters));
+      sessionStorage.setItem(`${prefix}filterSelections`, JSON.stringify(serializableFilters));
     }
 
-    // Normalisasi nilai akses dari DB ("R", "W", atau "")
+    // Filter user berdasarkan BO aktif: 'pbc' atau 'pbm' + 'tcbu' selalu tampil di keduanya
+    function getUsersForActiveBo() {
+      return allUsers.filter(u => {
+        const userBo = String(u.bo || '').trim().toLowerCase();
+        return userBo === currentBo || userBo === 'tcbu';
+      });
+    }
+
     function normalizeAccessLevel(val) {
       if (!val) return "";
       const str = String(val).trim().toUpperCase();
@@ -571,7 +684,6 @@
       return "";
     }
 
-    // Label untuk Filter Popover & Sorting
     function getAccessFilterLabel(val) {
       const level = normalizeAccessLevel(val);
       if (level === "W") return "Write (W)";
@@ -579,7 +691,6 @@
       return "Tidak Ada Akses";
     }
 
-    // Class badge dropdown sesuai level akses
     function getAccessSelectClass(level) {
       if (level === "W") return "access-select access-w";
       if (level === "R") return "access-select access-r";
@@ -641,7 +752,7 @@
     }
 
     function processAndRenderUsers() {
-      let filtered = [...allUsers];
+      let filtered = getUsersForActiveBo();
 
       if (globalSearchQuery) {
         const q = globalSearchQuery.toLowerCase();
@@ -691,7 +802,7 @@
       tbody.innerHTML = "";
 
       if (usersList.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="15" class="text-center py-8 text-[#5f6368]">Tidak ada data pengguna ditemukan.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="15" class="text-center py-8 text-[#5f6368]">Tidak ada data pengguna (${currentBo.toUpperCase()}) ditemukan.</td></tr>`;
         return;
       }
 
@@ -734,7 +845,6 @@
       const selectedLevel = normalizeAccessLevel(selectEl.value);
       const updatedValue = selectedLevel || null;
 
-      // Update tampilan badge select secara instan
       selectEl.className = getAccessSelectClass(selectedLevel);
 
       const labelMap = {
@@ -756,7 +866,6 @@
         dbFilterOptions = {};
         showToast("Saved", `${nama} (${displayFieldName}): ${statusText}`, "success");
       } catch (err) {
-        // Kembalikan nilai dropdown ke state sebelumnya jika gagal
         const targetUser = allUsers.find(u => (nik && u.nik?.trim() === nik) || (nama && u.nama?.trim() === nama));
         const prevLevel = normalizeAccessLevel(targetUser ? targetUser[fieldName] : "");
         selectEl.value = prevLevel;
@@ -780,12 +889,13 @@
       document.getElementById('filterSearchInput').value = '';
 
       if (!dbFilterOptions[columnKey]) {
+        const boUsers = getUsersForActiveBo();
         if (ALL_MODULE_COLUMNS.includes(columnKey)) {
           dbFilterOptions[columnKey] = ['Write (W)', 'Read (R)', 'Tidak Ada Akses'];
         } else if (columnKey === 'nama') {
-          dbFilterOptions[columnKey] = Array.from(new Set(allUsers.map(u => u.nama || '-'))).sort();
+          dbFilterOptions[columnKey] = Array.from(new Set(boUsers.map(u => u.nama || '-'))).sort();
         } else if (columnKey === 'no') {
-          dbFilterOptions[columnKey] = Array.from(new Set(allUsers.map((_, i) => String(i + 1)))).sort((a, b) => Number(a) - Number(b));
+          dbFilterOptions[columnKey] = Array.from(new Set(boUsers.map((_, i) => String(i + 1)))).sort((a, b) => Number(a) - Number(b));
         }
       }
 
@@ -912,6 +1022,8 @@
         toast.classList.add("opacity-0", "translate-y-[-20px]", "pointer-events-none");
       }, 3000);
     }
+
+    window.switchBo = switchBo;
   </script>
 </body>
 </html>
