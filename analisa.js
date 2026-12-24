@@ -1,5 +1,5 @@
 /**
- * Modul Analisa Data - Integrated with TableFilterManager
+ * Modul Analisa Data - Integrated with TableFilterManager & Multi-BO (PBC / PBM)
  */
 
 let fullAnalisaTableData = [];
@@ -10,6 +10,19 @@ const SVG_PROJECT = `<svg class="w-3.5 h-3.5 inline-block align-middle" viewBox=
 const SVG_SUM_IN = `<svg class="w-4 h-4 inline-block align-middle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4H7l5 6.5L7 17h9"/><path d="M19 13v6m0 0l-2-2m2 2l2-2"/></svg>`;
 const SVG_SUM_OUT = `<svg class="w-4 h-4 inline-block align-middle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4H7l5 6.5L7 17h9"/><path d="M19 20v-6m0 0l-2 2m2-2l2 2"/></svg>`;
 const SVG_BUFFER = `<svg class="w-3.5 h-3.5 inline-block align-middle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>`;
+
+function getAnalisaActiveTables() {
+  const bo = (typeof currentBo !== 'undefined' && currentBo)
+    ? String(currentBo).toLowerCase()
+    : (sessionStorage.getItem('inventory_activeBo') || 'pbc').toLowerCase();
+
+  const isPbm = bo === 'pbm';
+  return {
+    bo: isPbm ? 'pbm' : 'pbc',
+    inventoryTable: isPbm ? 'inventory_pbm' : 'inventory',
+    itemTable: isPbm ? 'item_pbm' : 'item'
+  };
+}
 
 function getAnalisaViewHtml() {
   return `
@@ -183,13 +196,15 @@ async function runSpecificAnalysis() {
   if (loading) loading.classList.remove('hidden');
   if (content) content.classList.add('hidden');
 
+  const { inventoryTable, itemTable } = getAnalisaActiveTables();
+
   try {
     const FilterClass = window.TableFilterManager || (typeof TableFilterManager !== 'undefined' ? TableFilterManager : null);
     const analisaCols = ['project', 'item', 'qty', 'frekKeluar', 'totalIn', 'totalOut', 'buffer', 'doh', 'statusMovement', 'lastIn', 'lastOut', 'rerataKeluarBulan'];
 
     if (!analisaFilterManager && FilterClass) {
       analisaFilterManager = new FilterClass({
-        tableName: 'inventory',
+        tableName: inventoryTable,
         supabaseClient: _supabase,
         columns: analisaCols,
         numericColumns: ['qty', 'frekKeluar', 'totalIn', 'totalOut', 'buffer', 'doh', 'rerataKeluarBulan'],
@@ -205,14 +220,18 @@ async function runSpecificAnalysis() {
           applyAndRenderAnalisaTable();
         }
       });
+    } else if (analisaFilterManager) {
+      analisaFilterManager.tableName = inventoryTable;
+      analisaFilterManager.dbFilterOptions = {};
     }
 
     const [historyRes, itemMasterRes] = await Promise.all([
-      _supabase.from('inventory').select('in, out, date, item, project, no').order('no', { ascending: true }).limit(10000),
-      _supabase.from('item').select('item, balance')
+      _supabase.from(inventoryTable).select('in, out, date, item, project, no').order('no', { ascending: true }).limit(10000),
+      _supabase.from(itemTable).select('item, balance')
     ]);
 
     if (historyRes.error) throw historyRes.error;
+    if (itemMasterRes.error) throw itemMasterRes.error;
 
     const rawData = historyRes.data || [];
     
@@ -478,11 +497,12 @@ function exportAnalisaCSV() {
       csvRows.push(values.join(','));
     });
 
+    const { bo } = getAnalisaActiveTables();
     const csvContent = 'data:text/csv;charset=utf-8,' + csvRows.join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `inventory_analisa_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute('download', `inventory_${bo}_analisa_${new Date().toISOString().slice(0,10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
