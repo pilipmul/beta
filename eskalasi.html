@@ -300,6 +300,25 @@
         let rawDataFallback = [];
         let currentSort = { column: 'no', ascending: false };
 
+        function getUserSession() {
+            try {
+                const raw = localStorage.getItem("user") || localStorage.getItem("sot_user") || sessionStorage.getItem("user");
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                return parsed.data || parsed;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        const activeUser = getUserSession();
+        const userBO = (activeUser && activeUser.bo) ? String(activeUser.bo).trim().toLowerCase() : 'pbc';
+        const isSuperOrTCBU = (userBO === 'tcbu') || ((activeUser?.nama || '').trim().toLowerCase() === 'dede hidayat');
+        let activeBO = (userBO === 'pbm') ? 'pbm' : 'pbc';
+
+        // Ekspor ke window agar eskin.js bisa membaca BO yang sedang aktif
+        window.activeEskalasiBO = activeBO;
+
         function canWriteEskalasi() {
             return typeof window.canWriteModule === 'function'
                 ? window.canWriteModule('eskalasi')
@@ -320,13 +339,58 @@
             const container = document.getElementById("dbStatusIndicator");
             if (container) {
                 if (isConnected) {
-                    container.innerText = "Status: Connected to Supabase";
+                    container.innerText = `Status: Connected to Supabase (${activeBO.toUpperCase()})`;
                     container.className = "text-emerald-600 dark:text-emerald-400 font-medium";
                 } else {
                     container.innerText = "Status: Disconnected";
                     container.className = "text-rose-600 dark:text-rose-400 font-medium";
                 }
             }
+        }
+
+        function refreshHamburgerMenu() {
+            const allowWrite = canWriteEskalasi();
+            if (typeof renderHamburgerItems !== 'function') return;
+
+            const actions = [];
+            if (allowWrite) {
+                actions.push({
+                    label: 'Eskalasi Baru',
+                    icon: `<svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
+                    onClick: () => openModalEskalasi()
+                });
+            }
+
+            renderHamburgerItems({
+                activeBoLabel: isSuperOrTCBU ? activeBO.toUpperCase() : '',
+                canSwitchBo: isSuperOrTCBU,
+                onSwitchBo: (newBo) => switchEskalasiBO(newBo.toLowerCase()),
+                actions: actions
+            });
+        }
+
+        function switchEskalasiBO(newBO) {
+            if (!isSuperOrTCBU) return;
+            const target = newBO === 'pbm' ? 'pbm' : 'pbc';
+            if (activeBO === target) return;
+
+            activeBO = target;
+            window.activeEskalasiBO = activeBO;
+
+            if (typeof setActiveBo === 'function') {
+                setActiveBo(activeBO.toUpperCase());
+            }
+
+            refreshHamburgerMenu();
+
+            // Reload nomor urut & master item di modal sesuai BO baru
+            if (typeof reloadEskinItemsByBO === 'function') {
+                reloadEskinItemsByBO();
+            } else if (typeof fetchNextNomor === 'function') {
+                fetchNextNomor();
+            }
+
+            loadData();
         }
 
         async function loadData() {
@@ -336,7 +400,8 @@
 
                 let query = supabaseClient
                     .from('eskalasi')
-                    .select('no, kode, subject, bulan, nilai');
+                    .select('no, kode, subject, bulan, nilai, bo')
+                    .eq('bo', activeBO);
 
                 if (currentSort.column) {
                     query = query.order(currentSort.column, { ascending: currentSort.ascending });
@@ -421,7 +486,7 @@
                     countLabel: 'Total Eskalasi',
                     searchPlaceholder: 'Cari eskalasi...',
                     searchTrigger: 'input',
-                    showHamburger: allowWrite,
+                    showHamburger: allowWrite || isSuperOrTCBU,
                     onSearch: (val) => {
                         if (tableFilter) tableFilter.globalSearchQuery = val;
                         loadData();
@@ -429,19 +494,7 @@
                 });
             }
 
-            if (allowWrite && typeof renderHamburgerItems === 'function') {
-                renderHamburgerItems({
-                    activeBoLabel: '',
-                    actions: [
-                        {
-                            label: 'Eskalasi Baru',
-                            icon: `<svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>`,
-                            onClick: () => openModalEskalasi()
-                        }
-                    ]
-                });
-            }
-
+            refreshHamburgerMenu();
             loadData();
         });
     </script>

@@ -19,6 +19,23 @@ const userList = ["Dede H.", "Edo S.", "Sutriono", "(....................)"];
 let rowCount = 0;
 let isEditMode = false; // Flag untuk penanda mode Edit / Baru
 
+function getCurrentBO() {
+    if (window.activeEskalasiBO) return String(window.activeEskalasiBO).trim().toLowerCase();
+    try {
+        const raw = localStorage.getItem("user") || localStorage.getItem("sot_user") || sessionStorage.getItem("user");
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            const u = parsed.data || parsed;
+            if (u && u.bo && String(u.bo).trim().toLowerCase() === 'pbm') return 'pbm';
+        }
+    } catch (e) {}
+    return 'pbc';
+}
+
+function getItemTableName() {
+    return getCurrentBO() === 'pbm' ? 'item_pbm' : 'item';
+}
+
 function hasWritePermission() {
     if (typeof window.canWriteModule === "function") {
         return window.canWriteModule("eskalasi");
@@ -33,11 +50,12 @@ function applyModalPermissionState() {
     const btnSubmit = document.getElementById("btnSubmit");
     const titleEl = document.getElementById("modalEskalasiTitle");
     const subtitleEl = document.getElementById("modalEskalasiSubtitle");
+    const boLabel = getCurrentBO().toUpperCase();
 
     if (titleEl) {
         titleEl.textContent = canWrite
-            ? (isEditMode ? "Edit Pengajuan Eskalasi Budget" : "Formulir Pengajuan Eskalasi Budget")
-            : "Detail Pengajuan Eskalasi Budget (Read Only)";
+            ? (isEditMode ? `Edit Pengajuan Eskalasi Budget (${boLabel})` : `Formulir Pengajuan Eskalasi Budget (${boLabel})`)
+            : `Detail Pengajuan Eskalasi Budget (${boLabel} - Read Only)`;
     }
     if (subtitleEl) {
         subtitleEl.textContent = canWrite
@@ -243,9 +261,21 @@ async function loadAndEditEskalasi(kodeEskalasi) {
 }
 
 // Logic Auto-fill & Suggestion
+function getFilteredUserList(inputId) {
+    if (inputId !== "diajukan") return userList;
+
+    const currentBO = getCurrentBO();
+    const totalNilai = Number(document.getElementById("nilai")?.value) || 0;
+
+    if (currentBO === "pbm" && totalNilai < 2000000) {
+        return ["Dede H.", "Delafia", "Edo S.", "Sutriono", "(....................)"];
+    }
+    return userList;
+}
+
 function cekAutofill() {
     const diajukanVal = document.getElementById("diajukan").value.trim();
-    if (diajukanVal === "Dede H.") {
+    if (diajukanVal === "Dede H." || diajukanVal === "Delafia") {
         document.getElementById("diketahui").value = "Edo S.";
         document.getElementById("disetujui").value = "Sutriono";
     } else if (diajukanVal === "Edo S.") {
@@ -258,9 +288,11 @@ function showUserSuggestions(input) {
     if (!hasWritePermission()) return;
     const listContainer = input.nextElementSibling;
     const val = input.value.toLowerCase();
+    const activeList = getFilteredUserList(input.id);
+
     listContainer.innerHTML = "";
-    const filtered = val === "" ? userList : userList.filter(x => x.toLowerCase().includes(val));
-    if(filtered.length) listContainer.classList.remove("hidden");
+    const filtered = val === "" ? activeList : activeList.filter(x => x.toLowerCase().includes(val));
+    if (filtered.length) listContainer.classList.remove("hidden");
 
     filtered.forEach(name => {
         const div = document.createElement("div");
@@ -379,10 +411,14 @@ function hitungTotal() {
 async function fetchNextNomor() {
     if (isEditMode) return; // Jangan generate jika mode edit
 
+    const bo = getCurrentBO();
+    const boUpper = bo.toUpperCase();
+
     try {
         const { data, error } = await supabaseClient
             .from('eskalasi')
             .select('kode, no')
+            .eq('bo', bo)
             .order('no', { ascending: false })
             .limit(1);
 
@@ -397,13 +433,13 @@ async function fetchNextNomor() {
             const parts = lastKode.split(/[\/\.]/); 
             const lastNum = parseInt(parts[0], 10) || 0;
             const nextNum = String(lastNum + 1).padStart(2, '0');
-            document.getElementById("displayKode").value = `${nextNum}/PTPCN/PBC/${mm}/${yyyy}`;
+            document.getElementById("displayKode").value = `${nextNum}/PTPCN/${boUpper}/${mm}/${yyyy}`;
         } else {
-            document.getElementById("displayKode").value = `01/PTPCN/PBC/${mm}/${yyyy}`;
+            document.getElementById("displayKode").value = `01/PTPCN/${boUpper}/${mm}/${yyyy}`;
         }
     } catch (e) {
         console.error("Gagal generate kode:", e);
-        document.getElementById("displayKode").value = "ERR/PTPCN/PBC/2026";
+        document.getElementById("displayKode").value = `ERR/PTPCN/${boUpper}/2026`;
     }
 }
 
@@ -422,7 +458,7 @@ async function generateLocalPDF(payload) {
     const diajukan = payload.diajukan || "Sutriono";
     const diketahui = payload.diketahui || "(....................)";
     const disetujui = payload.disetujui || "(....................)";
-    const dept = payload.departemen || "TCBU PBC";
+    const dept = payload.departemen || `TCBU ${getCurrentBO().toUpperCase()}`;
 
     function drawLogo() {
         if (logoBase64) {
@@ -558,19 +594,20 @@ async function generateLocalPDF(payload) {
     doc.save(`${kode.replace(/[\/\.]/g, ".")}_${subject}.pdf`);
 }
 
-// Inisialisasi Modul Eskalasi
-async function initEskin() {
+// Reload master item & nomor eskalasi sesuai BO aktif
+async function reloadEskinItemsByBO() {
+    itemMap = {};
+    itemOptions = [];
     try {
-        logoBase64 = await fetchImageAsBase64();
-        await fetchNextNomor();
-
-        const { data: itemsData, error: itemsError } = await supabaseClient.from('item').select('*');
+        const { data: itemsData, error: itemsError } = await supabaseClient
+            .from(getItemTableName())
+            .select('*');
         if (itemsError) throw itemsError;
 
         if (itemsData) {
             itemsData.forEach(i => {
                 const name = i.item || i.goods || i.goods_description || i.nama_item;
-                if(name) {
+                if (name) {
                     itemOptions.push(name);
                     itemMap[name.trim()] = {
                         code: i.code || i.kode_item || "",
@@ -579,9 +616,22 @@ async function initEskin() {
                     };
                 }
             });
-            const tbody = document.getElementById("itemRows");
-            if (tbody && tbody.children.length === 0) tambahBaris();
         }
+        await fetchNextNomor();
+        applyModalPermissionState();
+    } catch (e) {
+        console.error("Reload Items BO Error:", e);
+    }
+}
+
+// Inisialisasi Modul Eskalasi
+async function initEskin() {
+    try {
+        logoBase64 = await fetchImageAsBase64();
+        await reloadEskinItemsByBO();
+
+        const tbody = document.getElementById("itemRows");
+        if (tbody && tbody.children.length === 0) tambahBaris();
         
         updateBtnAddVisibility();
         applyModalPermissionState();
@@ -618,6 +668,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 const diajukan = document.getElementById("diajukan").value;
                 const diketahui = document.getElementById("diketahui").value;
                 const disetujui = document.getElementById("disetujui").value;
+                const currentBO = getCurrentBO();
+                const deptLabel = `TCBU ${currentBO.toUpperCase()}`;
+
+                if (diajukan.trim() === "Delafia" && (currentBO !== "pbm" || nilai >= 2000000)) {
+                    throw new Error('PIC "Delafia" hanya dapat digunakan untuk BO PBM dengan total nilai di bawah Rp 2.000.000.');
+                }
 
                 // 1. Ambil daftar items
                 const itemsList = [];
@@ -637,7 +693,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 // Jika mode Read Only (R), hanya unduh PDF tanpa menulis ke Supabase
                 if (!hasWritePermission()) {
-                    await generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList });
+                    await generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList, departemen: deptLabel });
                     return;
                 }
 
@@ -649,7 +705,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (isEditMode) {
                     const { data, error } = await supabaseClient
                         .from('eskalasi')
-                        .update({ subject, nilai, pic: picData, item: itemsList })
+                        .update({ subject, nilai, pic: picData, item: itemsList, bo: currentBO })
                         .eq('kode', kode)
                         .select();
 
@@ -659,19 +715,19 @@ document.addEventListener("DOMContentLoaded", () => {
                         // Jika kode belum ada di database (misal diubah ke nomor baru), insert sebagai data baru
                         const { error: insertError } = await supabaseClient
                             .from('eskalasi')
-                            .insert([{ kode, subject, nilai, pic: picData, item: itemsList }]);
+                            .insert([{ kode, subject, nilai, pic: picData, item: itemsList, bo: currentBO }]);
                         dbError = insertError;
                     }
                 } else {
                     const { error } = await supabaseClient
                         .from('eskalasi')
-                        .insert([{ kode, subject, nilai, pic: picData, item: itemsList }]);
+                        .insert([{ kode, subject, nilai, pic: picData, item: itemsList, bo: currentBO }]);
                     dbError = error;
                 }
 
                 if (dbError) throw new Error("Gagal simpan ke database: " + dbError.message);
 
-                await generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList });
+                await generateLocalPDF({ kode, subject, nilai, diajukan, diketahui, disetujui, items: itemsList, departemen: deptLabel });
 
                 alert(isEditMode ? "Data Eskalasi Berhasil Diperbarui & PDF Diunduh!" : "Data Eskalasi Berhasil Disimpan & PDF Diunduh!"); 
                 closeModalEskalasi();
