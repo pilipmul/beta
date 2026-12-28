@@ -12,7 +12,7 @@
         favicon.rel = 'icon';
         favicon.type = 'image/png';
         favicon.sizes = '512x512';
-        favicon.href = './favicon-512.png?v=' + new Date().getTime();
+        favicon.href = './favicon-512.png?v=2';
     }
 
     if (document.head) applyFavicon();

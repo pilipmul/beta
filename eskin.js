@@ -612,7 +612,7 @@ document.addEventListener("DOMContentLoaded", () => {
             btn.disabled = true;
         
             try {
-                const kode = document.getElementById("displayKode").value;
+                const kode = document.getElementById("displayKode").value.trim();
                 const subject = document.getElementById("subject").value;
                 const nilai = Number(document.getElementById("nilai").value) || 0;
                 const diajukan = document.getElementById("diajukan").value;
@@ -647,11 +647,21 @@ document.addEventListener("DOMContentLoaded", () => {
                 // 3. Simpan / Edit ke Supabase Database
                 let dbError = null;
                 if (isEditMode) {
-                    const { error } = await supabaseClient
+                    const { data, error } = await supabaseClient
                         .from('eskalasi')
                         .update({ subject, nilai, pic: picData, item: itemsList })
-                        .eq('kode', kode);
-                    dbError = error;
+                        .eq('kode', kode)
+                        .select();
+
+                    if (error) {
+                        dbError = error;
+                    } else if (!data || data.length === 0) {
+                        // Jika kode belum ada di database (misal diubah ke nomor baru), insert sebagai data baru
+                        const { error: insertError } = await supabaseClient
+                            .from('eskalasi')
+                            .insert([{ kode, subject, nilai, pic: picData, item: itemsList }]);
+                        dbError = insertError;
+                    }
                 } else {
                     const { error } = await supabaseClient
                         .from('eskalasi')

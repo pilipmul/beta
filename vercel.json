@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "routes": [
+    {
+      "src": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "djurnal.vercel.app"
+        }
+      ],
+      "status": 404,
+      "dest": "/404.html"
+    }
+  ]
+}
