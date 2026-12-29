@@ -120,6 +120,10 @@ function switchBo(bo) {
   currentUserSession.activeBo = targetBo;
   sessionStorage.setItem('event_activeBo', targetBo);
 
+  if (typeof window.setHeaderBoBadge === 'function') {
+    window.setHeaderBoBadge(targetBo.toUpperCase());
+  }
+
   renderHamburgerMenu();
   currentPage = 1;
   saveStateToSession();
@@ -528,6 +532,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderHeader({
       title: 'Event',
       moduleKey: 'event',
+      activeBoLabel: getActiveBo().toUpperCase(),
       showReadOnlyBadge: true,
       showCount: false,
       searchPlaceholder: 'Cari event...',
@@ -555,6 +560,9 @@ document.addEventListener('DOMContentLoaded', () => {
       currentUserSession.activeBo = ['pbc', 'pbm'].includes(savedBo) ? savedBo : 'pbc';
     } else {
       currentUserSession.activeBo = getActiveBo();
+    }
+    if (typeof window.setHeaderBoBadge === 'function') {
+      window.setHeaderBoBadge(getActiveBo().toUpperCase());
     }
     renderHamburgerMenu();
     fetchTableData();

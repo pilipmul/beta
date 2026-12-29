@@ -157,7 +157,6 @@ document.addEventListener("DOMContentLoaded", () => {
     renderHeader({
       title: "Rencana Kerja Mingguan",
       moduleKey: "rkm",
-      showBoBadge: true,
       activeBoLabel: activeBo.toUpperCase(),
       showReadOnlyBadge: true,
       countLabel: "Total Agenda",

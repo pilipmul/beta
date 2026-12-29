@@ -80,6 +80,10 @@ function switchBo(targetBo) {
   currentBo = nextBo;
   sessionStorage.setItem('inventory_activeBo', currentBo);
 
+  if (typeof window.setHeaderBoBadge === 'function') {
+    window.setHeaderBoBadge(currentBo.toUpperCase());
+  }
+
   // Muat ulang state pencarian & sort khusus BO yang baru dipilih
   const prefix = getStoragePrefix();
   globalSearchQuery = sessionStorage.getItem(`${prefix}globalSearchQuery`) || '';
@@ -378,6 +382,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderHeader({
       title: 'Inventory',
       moduleKey: 'item',
+      activeBoLabel: currentBo.toUpperCase(),
       badgeText: 'Casual View',
       badgeTone: 'blue',
       showReadOnlyBadge: true,

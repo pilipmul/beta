@@ -377,8 +377,8 @@
             activeBO = target;
             window.activeEskalasiBO = activeBO;
 
-            if (typeof setActiveBo === 'function') {
-                setActiveBo(activeBO.toUpperCase());
+            if (typeof window.setHeaderBoBadge === 'function') {
+                window.setHeaderBoBadge(activeBO.toUpperCase());
             }
 
             refreshHamburgerMenu();
@@ -482,6 +482,7 @@
                 renderHeader({
                     title: 'Eskalasi Budget',
                     moduleKey: 'eskalasi',
+                    activeBoLabel: activeBO.toUpperCase(),
                     showReadOnlyBadge: true,
                     countLabel: 'Total Eskalasi',
                     searchPlaceholder: 'Cari eskalasi...',

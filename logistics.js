@@ -113,6 +113,10 @@ function switchBo(targetBo) {
   currentBo = nextBo;
   sessionStorage.setItem('logistics_activeBo', currentBo);
 
+  if (typeof window.setHeaderBoBadge === 'function') {
+    window.setHeaderBoBadge(currentBo.toUpperCase());
+  }
+
   const prefix = getStoragePrefix();
   globalSearchQuery = sessionStorage.getItem(`${prefix}globalSearchQuery`) || '';
   sortConfig = JSON.parse(sessionStorage.getItem(`${prefix}sortConfig`)) || { column: null, direction: null };
@@ -238,6 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderHeader({
       title: "Logistics",
       moduleKey: "log",
+      activeBoLabel: currentBo.toUpperCase(),
       showReadOnlyBadge: true,
       countLabel: "Total Transaksi",
       countId: "totalDataCount",

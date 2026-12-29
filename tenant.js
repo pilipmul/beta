@@ -161,7 +161,6 @@ document.addEventListener('DOMContentLoaded', () => {
     renderHeader({
       title: 'Tenant',
       moduleKey: 'tenant',
-      showBoBadge: true,
       activeBoLabel: getActiveBoLabel(),
       showReadOnlyBadge: true,
       countLabel: 'Total Tenant',

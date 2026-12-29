@@ -43,6 +43,20 @@ window.isSuperAdminUser = function() {
     }
 };
 
+window.canSeeBoBadge = function() {
+    if (window.isSuperAdminUser()) return true;
+    try {
+        const session = localStorage.getItem("user") || sessionStorage.getItem("user");
+        if (!session) return false;
+        const parsed = JSON.parse(session);
+        const userData = parsed?.data || parsed;
+        const userBo = (userData?.bo || "").toString().trim().toLowerCase();
+        return userBo === "tcbu";
+    } catch {
+        return false;
+    }
+};
+
 window.getModuleAccess = function(moduleKey) {
     if (window.isSuperAdminUser()) return "W";
     try {
@@ -92,7 +106,9 @@ window.setHeaderCount = function(count) {
 
 window.setHeaderBoBadge = function(text) {
     const badge = document.getElementById('activeBoBadge');
-    if (badge) badge.textContent = text ? ` ${text}` : '';
+    if (badge) {
+        badge.textContent = (window.canSeeBoBadge() && text) ? ` ${text}` : '';
+    }
 };
 
 window.setHeaderReadOnly = function(isReadOnly) {
@@ -216,7 +232,6 @@ window.renderModuleTopbar = function(config = {}) {
     const {
         title = config.subtitle || 'Modul',
         moduleKey = '',
-        showBoBadge = false,
         activeBoLabel = '',
         showReadOnlyBadge = false,
         countLabel = '',
@@ -231,7 +246,7 @@ window.renderModuleTopbar = function(config = {}) {
 
     window._headerCountId = countId;
 
-    const boBadgeHtml = showBoBadge
+    const boBadgeHtml = window.canSeeBoBadge()
         ? `<span id="activeBoBadge" class="text-xs sm:text-sm font-bold text-[#5f6368] dark:text-[#9aa0a6]">${activeBoLabel ? ' ' + activeBoLabel : ''}</span>`
         : '';
 
@@ -271,7 +286,7 @@ window.renderModuleTopbar = function(config = {}) {
            </div>`
         : '';
 
-container.outerHTML = `
+    container.outerHTML = `
       <header id="djurnalModuleHeader" class="bg-white dark:bg-[#1e1e1e] border-b border-[#dadce0] dark:border-[#3c4043] px-3 sm:px-4 sticky top-0 z-40 flex items-center justify-between gap-2 shrink-0">
         <div class="flex items-center gap-2 shrink-0">
           <div class="flex items-center gap-1.5 shrink-0">
