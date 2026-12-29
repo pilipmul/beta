@@ -130,7 +130,7 @@ function syncAssetsHamburgerMenu() {
 
   renderHamburgerItems({
     userBo: String(userBo || '').toLowerCase(),
-    activeBoLabel: userBo === 'TCBU' ? 'PBC & PBM' : (userBo || ''),
+    activeBoLabel: '',
     actions: [
       {
         hidden: !canWriteAssets(),
