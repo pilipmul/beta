@@ -113,7 +113,7 @@ function getUserBoAccess() {
 
     // Super admin otomatis mendapat akses penuh semua unit (TCBU)
     const username = (userData.nama || userData.username || "").toString().trim().toLowerCase();
-    if (username === "dede hidayat") return "tcbu";
+    if (window.isSuperAdminUser()) return "tcbu";
 
     if (!userData.bo) return "tcbu";
     const boVal = String(userData.bo).trim().toLowerCase();

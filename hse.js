@@ -48,7 +48,7 @@ async function loadUserBoFromSupabase() {
       ''
     ).toString().trim().toLowerCase();
 
-    if (uname === 'dede hidayat') {
+    if (window.isSuperAdminUser()) {
       userAllowedBo = 'TCBU';
       applyBoModalRestriction();
       return;

@@ -19,7 +19,7 @@
         }
 
         const username = (userData.nama || userData.username || "").toString().trim().toLowerCase();
-        if (username === "dede hidayat") {
+        if (window.isSuperAdminUser()) {
           window.logisticsAccessLevel = "W";
           return;
         }
