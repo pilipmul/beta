@@ -36,8 +36,7 @@ window.isSuperAdminUser = function() {
         if (!session) return false;
         const parsed = JSON.parse(session);
         const userData = parsed?.data || parsed;
-        const displayName = (userData?.nama || userData?.username || "").toString().trim().toLowerCase();
-        return displayName === "dede hidayat";
+        return userData?.is_superadmin === true;
     } catch {
         return false;
     }

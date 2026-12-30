@@ -463,11 +463,12 @@
       let userObj = rawUser.data ? rawUser.data : rawUser;
 
       function renderPermissions(uData) {
-        const isAdmin = (uData.nama || "").toString().trim().toLowerCase() === "dede hidayat";
+        const isAdmin = uData.is_superadmin === true;
         const resolveLevel = (val) => isAdmin ? "W" : normalizeAccessLevel(val);
 
         currentUser = {
           ...uData,
+          is_superadmin: isAdmin,
           bo: isAdmin ? "TCBU" : (uData.bo || ""),
           map: resolveLevel(uData.map),
           event: resolveLevel(uData.event),
@@ -477,7 +478,6 @@
           task: resolveLevel(uData.task),
           sync: resolveLevel(uData.sync),
           log: resolveLevel(uData.log),
-          inventory: resolveLevel(uData.log),
           item: resolveLevel(uData.item),
           tenant: resolveLevel(uData.tenant),
           hse: resolveLevel(uData.hse),
@@ -558,25 +558,27 @@
           }
           const { data, error } = await query.maybeSingle();
           if (data && !error) {
-            const isAdmin = (data.nama || "").toString().trim().toLowerCase() === "dede hidayat";
+            const { pin: _removedPin, ...safeData } = data;
+            const isAdmin = safeData.is_superadmin === true;
             const resolveLevel = (colVal) => isAdmin ? "W" : normalizeAccessLevel(colVal);
 
             userObj = {
-              ...data,
-              bo: isAdmin ? "TCBU" : (data.bo || ""),
-              map: resolveLevel(data.map),
-              event: resolveLevel(data.event),
-              eskalasi: resolveLevel(data.eskalasi),
-              rkm: resolveLevel(data.rkm),
-              perbaikan: resolveLevel(data.perbaikan),
-              task: resolveLevel(data.task),
-              sync: resolveLevel(data.sync),
-              log: resolveLevel(data.log),
-              item: resolveLevel(data.item),
-              tenant: resolveLevel(data.tenant),
-              hse: resolveLevel(data.hse),
-              assets: resolveLevel(data.assets),
-              acces: resolveLevel(data.acces)
+              ...safeData,
+              is_superadmin: isAdmin,
+              bo: isAdmin ? "TCBU" : (safeData.bo || ""),
+              map: resolveLevel(safeData.map),
+              event: resolveLevel(safeData.event),
+              eskalasi: resolveLevel(safeData.eskalasi),
+              rkm: resolveLevel(safeData.rkm),
+              perbaikan: resolveLevel(safeData.perbaikan),
+              task: resolveLevel(safeData.task),
+              sync: resolveLevel(safeData.sync),
+              log: resolveLevel(safeData.log),
+              item: resolveLevel(safeData.item),
+              tenant: resolveLevel(safeData.tenant),
+              hse: resolveLevel(safeData.hse),
+              assets: resolveLevel(safeData.assets),
+              acces: resolveLevel(safeData.acces)
             };
 
             const aksesMapping = {
@@ -722,9 +724,6 @@
           .update({ pin: newPin })
           .eq('nama', activeUser.nama);
         if (updateError) throw updateError;
-
-        activeUser.pin = newPin;
-        localStorage.setItem("user", JSON.stringify({ success: true, data: activeUser }));
 
         showToast("Berhasil", "PIN Anda berhasil diperbarui di Supabase!", "success");
         closePinModal();

@@ -245,25 +245,30 @@
                 msg.innerHTML = "✓ Redirecting...";
                 msg.className = baseMsgClass + "text-emerald-600 dark:text-emerald-400 font-bold";
 
-                const isAdmin = (data.nama || "").toLowerCase().trim() === "dede hidayat";
+                // Hapus pin agar tidak ikut tersimpan di localStorage / sessionStorage
+                const { pin: _removedPin, ...safeData } = data;
+
+                // Baca flag superadmin langsung dari kolom Supabase, bukan hardcode nama
+                const isAdmin = safeData.is_superadmin === true;
                 const resolveLevel = (colVal) => isAdmin ? "W" : normalizeAccessLevel(colVal);
 
                 const normalizedUser = {
-                    ...data,
-                    bo: isAdmin ? "TCBU" : (data.bo || ""),
-                    map: resolveLevel(data.map),
-                    event: resolveLevel(data.event),
-                    eskalasi: resolveLevel(data.eskalasi),
-                    rkm: resolveLevel(data.rkm),
-                    perbaikan: resolveLevel(data.perbaikan),
-                    task: resolveLevel(data.task),
-                    sync: resolveLevel(data.sync),
-                    log: resolveLevel(data.log),
-                    item: resolveLevel(data.item),
-                    tenant: resolveLevel(data.tenant),
-                    hse: resolveLevel(data.hse),
-                    assets: resolveLevel(data.assets),
-                    acces: resolveLevel(data.acces)
+                    ...safeData,
+                    is_superadmin: isAdmin,
+                    bo: isAdmin ? "TCBU" : (safeData.bo || ""),
+                    map: resolveLevel(safeData.map),
+                    event: resolveLevel(safeData.event),
+                    eskalasi: resolveLevel(safeData.eskalasi),
+                    rkm: resolveLevel(safeData.rkm),
+                    perbaikan: resolveLevel(safeData.perbaikan),
+                    task: resolveLevel(safeData.task),
+                    sync: resolveLevel(safeData.sync),
+                    log: resolveLevel(safeData.log),
+                    item: resolveLevel(safeData.item),
+                    tenant: resolveLevel(safeData.tenant),
+                    hse: resolveLevel(safeData.hse),
+                    assets: resolveLevel(safeData.assets),
+                    acces: resolveLevel(safeData.acces)
                 };
                 
                 const aksesMapping = {
