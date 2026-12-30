@@ -16,7 +16,7 @@ function getCurrentUserMeta() {
     const userData = parsed.data || parsed;
     const username = String(userData?.nama || userData?.username || '').trim().toLowerCase();
     const rawBo = String(userData?.bo || '').trim().toLowerCase();
-    const isSuperAdmin = username === 'dede hidayat' || rawBo === 'tcbu' || rawBo === 'all';
+    const isSuperAdmin = window.isSuperAdminUser() || rawBo === 'tcbu' || rawBo === 'all';
     return { bo: rawBo || 'pbc', isSuperAdmin };
   } catch {
     return { bo: 'pbc', isSuperAdmin: false };

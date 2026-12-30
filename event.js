@@ -74,7 +74,7 @@ function getUserData() {
 function isSuperAdmin() {
   const userData = getUserData();
   const displayName = (userData?.nama || userData?.username || "").toString().trim().toLowerCase();
-  return displayName === "dede hidayat";
+  return window.isSuperAdminUser();
 }
 
 function canWriteEvent() {
