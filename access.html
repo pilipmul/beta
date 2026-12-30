@@ -707,7 +707,7 @@
         const { data, error } = await supabaseClient.from('users').select('*').order('nama', { ascending: true });
         if (error) throw error;
 
-        allUsers = (data || []).filter(u => (u.nama || "").trim().toLowerCase() !== "dede hidayat");
+        allUsers = (data || []).filter(u => (u.nama ||!window.isSuperAdminUser());
         dbFilterOptions = {};
         processAndRenderUsers();
       } catch (err) {
