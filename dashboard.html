@@ -550,13 +550,10 @@
 
       if (supabaseClient && (userObj.nik || userObj.nama)) {
         try {
-          let query = supabaseClient.from('users').select('*');
-          if (userObj.nik) {
-            query = query.eq('nik', userObj.nik);
-          } else {
-            query = query.eq('nama', userObj.nama);
-          }
-          const { data, error } = await query.maybeSingle();
+          const { data, error } = await supabaseClient.rpc('get_user_profile', {
+            p_nik: userObj.nik || '',
+            p_nama: userObj.nama || ''
+          });
           if (data && !error) {
             const { pin: _removedPin, ...safeData } = data;
             const isAdmin = safeData.is_superadmin === true;
@@ -706,24 +703,17 @@
       btnSimpan.textContent = "Menyimpan...";
       try {
         const activeUser = currentUser || JSON.parse(localStorage.getItem("user"));
-        const { data, error: verifyError } = await supabaseClient
-          .from('users')
-          .select('pin')
-          .eq('nama', activeUser.nama)
-          .eq('pin', oldPin)
-          .maybeSingle();
-        if (verifyError) throw verifyError;
+        const { data: isUpdated, error: rpcError } = await supabaseClient.rpc('update_user_pin', {
+          p_nama: activeUser.nama,
+          p_old_pin: oldPin,
+          p_new_pin: newPin
+        });
+        if (rpcError) throw rpcError;
 
-        if (!data) {
+        if (!isUpdated) {
           showToast("Gagal", "PIN Lama yang Anda masukkan salah!", "error");
           return;
         }
-
-        const { error: updateError } = await supabaseClient
-          .from('users')
-          .update({ pin: newPin })
-          .eq('nama', activeUser.nama);
-        if (updateError) throw updateError;
 
         showToast("Berhasil", "PIN Anda berhasil diperbarui di Supabase!", "success");
         closePinModal();

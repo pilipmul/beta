@@ -391,7 +391,6 @@
     function getCurrentUserMeta() {
       try {
         const userData = window.currentUser || {};
-        const username = String(userData?.nama || userData?.username || '').trim().toLowerCase();
         const rawBo = String(userData?.bo || '').trim().toLowerCase();
         const isSuperAdmin = userData?.is_superadmin === true || rawBo === 'tcbu' || rawBo === 'all';
         return { bo: rawBo || 'pbc', isSuperAdmin };
@@ -704,10 +703,10 @@
       if (!supabaseClient) return showToast("Error", "Koneksi Supabase tidak tersedia.", "error");
 
       try {
-        const { data, error } = await supabaseClient.from('users').select('*').order('nama', { ascending: true });
+        const { data, error } = await supabaseClient.rpc('get_all_users_access');
         if (error) throw error;
 
-        allUsers = (data || []).filter(u => (u.nama ||!userData?.is_superadmin === true);
+        allUsers = (data || []).filter(u => u.is_superadmin !== true);
         dbFilterOptions = {};
         processAndRenderUsers();
       } catch (err) {
@@ -854,10 +853,12 @@
       const statusText = selectedLevel === "W" ? "Write (W)" : selectedLevel === "R" ? "Read (R)" : "No Access";
 
       try {
-        let query = supabaseClient.from('users').update({ [fieldName]: updatedValue });
-        query = nik ? query.ilike('nik', `%${nik}%`) : query.eq('nama', nama);
-
-        const { error } = await query;
+        const { error } = await supabaseClient.rpc('update_user_access', {
+          p_nik: nik,
+          p_nama: nama,
+          p_field: fieldName,
+          p_value: updatedValue
+        });
         if (error) throw error;
 
         const targetUser = allUsers.find(u => (nik && u.nik?.trim() === nik) || (nama && u.nama?.trim() === nama));
