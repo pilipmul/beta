@@ -24,7 +24,7 @@
         }
 
         const username = (userData.nama || userData.username || "").toString().trim().toLowerCase();
-        if (window.isSuperAdminUser()) {
+        if (userData?.is_superadmin === true) {
           window.mapAccessLevel = "W";
           return;
         }

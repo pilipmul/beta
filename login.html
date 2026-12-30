@@ -156,9 +156,7 @@
 
     async function loadUsers() {
         try {
-            const { data, error } = await supabaseClient
-                .from('users')
-                .select('nama');
+            const { data, error } = await supabaseClient.rpc('get_login_names');
 
             if (error) throw error;
 
@@ -232,12 +230,10 @@
         msg.className = baseMsgClass + "text-slate-500 dark:text-slate-400";
     
         try {
-            const { data, error } = await supabaseClient
-                .from('users')
-                .select('*')
-                .eq('nama', nama)
-                .eq('pin', pin)
-                .maybeSingle();
+            const { data, error } = await supabaseClient.rpc('verify_login', {
+                p_nama: nama,
+                p_pin: pin
+            });
     
             if (error) throw error;
     
@@ -245,7 +241,7 @@
                 msg.innerHTML = "✓ Redirecting...";
                 msg.className = baseMsgClass + "text-emerald-600 dark:text-emerald-400 font-bold";
 
-                // Hapus pin agar tidak ikut tersimpan di localStorage / sessionStorage
+                // Jaga-jaga hapus pin jika suatu saat ikut terbawa
                 const { pin: _removedPin, ...safeData } = data;
 
                 // Baca flag superadmin langsung dari kolom Supabase, bukan hardcode nama

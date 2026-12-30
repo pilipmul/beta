@@ -27,7 +27,7 @@
 
                 // 2. Super Admin (Dede Hidayat) lolos tanpa syarat dengan akses Write
                 const username = (userData.nama || userData.username || "").toString().trim().toLowerCase();
-                if (window.isSuperAdminUser()) {
+                if (userData?.is_superadmin === true) {
                     window.tasksAccessLevel = "W";
                     return;
                 }

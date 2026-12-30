@@ -14,7 +14,6 @@ function getCurrentUserMeta() {
     if (!raw) return { bo: 'pbc', isSuperAdmin: false };
     const parsed = JSON.parse(raw);
     const userData = parsed.data || parsed;
-    const username = String(userData?.nama || userData?.username || '').trim().toLowerCase();
     const rawBo = String(userData?.bo || '').trim().toLowerCase();
     const isSuperAdmin = window.isSuperAdminUser() || rawBo === 'tcbu' || rawBo === 'all';
     return { bo: rawBo || 'pbc', isSuperAdmin };
@@ -370,11 +369,11 @@ function getCasualViewHtml() {
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';
   return String(str)
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
-    .replace(/'/g, '');
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 document.addEventListener('DOMContentLoaded', () => {

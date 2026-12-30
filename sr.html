@@ -23,7 +23,7 @@
 
         // Super Admin (Dede Hidayat) langsung akses Write
         const username = (userData.nama || userData.username || "").toString().trim().toLowerCase();
-        if (window.isSuperAdminUser()) {
+        if (userData?.is_superadmin === true) {
           window.srAccessLevel = "W";
           return;
         }

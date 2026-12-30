@@ -19,7 +19,7 @@
 
         // Super Admin / Owner langsung lolos tanpa cek kolom
         const namaUser = String(userData.nama || userData.username || "").trim().toLowerCase();
-        if (window.isSuperAdminUser()) {
+        if (userData?.is_superadmin === true) {
           return;
         }
 

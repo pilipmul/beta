@@ -393,7 +393,7 @@
         const userData = window.currentUser || {};
         const username = String(userData?.nama || userData?.username || '').trim().toLowerCase();
         const rawBo = String(userData?.bo || '').trim().toLowerCase();
-        const isSuperAdmin = window.isSuperAdminUser() || rawBo === 'tcbu' || rawBo === 'all';
+        const isSuperAdmin = userData?.is_superadmin === true || rawBo === 'tcbu' || rawBo === 'all';
         return { bo: rawBo || 'pbc', isSuperAdmin };
       } catch {
         return { bo: 'pbc', isSuperAdmin: false };
@@ -707,7 +707,7 @@
         const { data, error } = await supabaseClient.from('users').select('*').order('nama', { ascending: true });
         if (error) throw error;
 
-        allUsers = (data || []).filter(u => (u.nama ||!window.isSuperAdminUser());
+        allUsers = (data || []).filter(u => (u.nama ||!userData?.is_superadmin === true);
         dbFilterOptions = {};
         processAndRenderUsers();
       } catch (err) {
